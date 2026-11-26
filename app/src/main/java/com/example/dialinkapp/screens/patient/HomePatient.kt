@@ -40,7 +40,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,9 +51,7 @@ import com.example.dialinkapp.AuthViewModel
 data class OptionBubble(
     val title: String,
     val icon: ImageVector,
-    val route: String,
-    val bubbleColor: Color,
-    val iconColor: Color
+    val route: String
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,44 +61,32 @@ fun HomePatient(navController: NavHostController, authViewModel: AuthViewModel? 
         OptionBubble(
             title = "Registrar\nConstantes",
             icon = Icons.Default.Favorite,
-            route = "RecordVitalSigns",
-            bubbleColor = Color(0xFFFFEBEE),
-            iconColor = Color(0xFFE53935)
+            route = "RecordVitalSigns"
         ),
         OptionBubble(
             title = "Registrar\nLíquido",
             icon = Icons.Default.WaterDrop,
-            route = "RecordLiquid",
-            bubbleColor = Color(0xFFE3F2FD),
-            iconColor = Color(0xFF1E88E5)
+            route = "RecordLiquid"
         ),
         OptionBubble(
             title = "Ver\nPrescripción",
             icon = Icons.Default.Medication,
-            route = "Prescription",
-            bubbleColor = Color(0xFFE8F5E9),
-            iconColor = Color(0xFF43A047)
+            route = "Prescription"
         ),
         OptionBubble(
             title = "Ver\nHistorial",
             icon = Icons.Default.History,
-            route = "History",
-            bubbleColor = Color(0xFFFFF3E0),
-            iconColor = Color(0xFFFB8C00)
+            route = "History"
         ),
         OptionBubble(
             title = "Guías y\nFormación",
             icon = Icons.Default.MenuBook,
-            route = "Guide",
-            bubbleColor = Color(0xFFF3E5F5),
-            iconColor = Color(0xFF8E24AA)
+            route = "Guide"
         ),
         OptionBubble(
             title = "Chat con\nEnfermería",
             icon = Icons.Default.Chat,
-            route = "Chat",
-            bubbleColor = Color(0xFFE0F2F1),
-            iconColor = Color(0xFF00897B)
+            route = "Chat"
         )
     )
 
@@ -112,12 +97,12 @@ fun HomePatient(navController: NavHostController, authViewModel: AuthViewModel? 
                     Column {
                         Text(
                             text = "DiaLink",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "Panel de Paciente",
-                            fontSize = 13.sp,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -132,7 +117,8 @@ fun HomePatient(navController: NavHostController, authViewModel: AuthViewModel? 
                         }) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                                contentDescription = "Cerrar Sesión"
+                                contentDescription = "Cerrar Sesión",
+                                tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -141,7 +127,8 @@ fun HomePatient(navController: NavHostController, authViewModel: AuthViewModel? 
                     containerColor = MaterialTheme.colorScheme.surfaceContainer
                 )
             )
-        }
+        },
+        containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         Column(
             modifier = Modifier
@@ -150,7 +137,7 @@ fun HomePatient(navController: NavHostController, authViewModel: AuthViewModel? 
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Cabecera / Banner de Bienvenida
+            // Banner de Bienvenida usando la paleta del tema
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -166,21 +153,21 @@ fun HomePatient(navController: NavHostController, authViewModel: AuthViewModel? 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "¡Hola!",
-                            fontSize = 22.sp,
+                            style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Selecciona una opción para continuar",
-                            fontSize = 14.sp,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                         )
                     }
                 }
             }
 
-            // Grid con 6 Burbujas
+            // Grid con las 6 Burbujas del mismo color del tema
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 contentPadding = PaddingValues(4.dp),
@@ -208,6 +195,11 @@ fun BubbleButton(
     option: OptionBubble,
     onClick: () -> Unit
 ) {
+    // Usamos el mismo color del tema (secondaryContainer y onSecondaryContainer) para las 6 burbujas
+    val bubbleColor = MaterialTheme.colorScheme.secondaryContainer
+    val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+    val iconBgColor = MaterialTheme.colorScheme.surface
+
     Card(
         onClick = onClick,
         modifier = Modifier
@@ -215,7 +207,10 @@ fun BubbleButton(
             .aspectRatio(1f),
         shape = CircleShape,
         elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-        colors = CardDefaults.cardColors(containerColor = option.bubbleColor)
+        colors = CardDefaults.cardColors(
+            containerColor = bubbleColor,
+            contentColor = contentColor
+        )
     ) {
         Column(
             modifier = Modifier
@@ -227,13 +222,13 @@ fun BubbleButton(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .background(Color.White.copy(alpha = 0.9f), CircleShape),
+                    .background(iconBgColor, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = option.icon,
                     contentDescription = option.title.replace("\n", " "),
-                    tint = option.iconColor,
+                    tint = contentColor,
                     modifier = Modifier.size(28.dp)
                 )
             }
@@ -243,7 +238,7 @@ fun BubbleButton(
                 textAlign = TextAlign.Center,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF2C3E50),
+                color = contentColor,
                 lineHeight = 16.sp
             )
         }
