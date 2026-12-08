@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "497418183273",
+    "project_id": "dialinkapp",
+    "storage_bucket": "dialinkapp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:497418183273:android:a06c38d4ff2295198a78f8",
+        "android_client_info": {
+          "package_name": "com.example.dialinkapp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDV-F3En75SEb8DgwLX92rDeITBaV8HILE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

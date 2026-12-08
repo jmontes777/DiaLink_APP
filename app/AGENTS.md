@@ -1,0 +1,135 @@
+# AGENTS.md — DiaLink
+
+## 1. Contexto y alcance
+
+DiaLink es un proyecto universitario de dos integrantes (6 ECTS, 300 horas totales de trabajo del equipo; presupuesto estimado de la memoria: 8.767,50 €). Es una aplicación Android para el seguimiento y la gestión de la diálisis peritoneal domiciliaria en el contexto del PAI de Enfermedad Renal Crónica Avanzada (ERCA), SAS y marco MADEJA. Es un prototipo académico, no una plataforma oficial ni validada para uso clínico real.
+
+La memoria ya incluye introducción, estudio previo (planificación, Gantt, presupuesto y riesgos), análisis (IRQ, FRQ, NFR, casos de uso y trazabilidad) y diseño (Moqups y competencia). La fase actual es la implementación. Priorizar el MVP y evitar sobreingeniería. No inventar requisitos clínicos ni identificadores de requisitos; consultar la documentación si está disponible y señalar discrepancias.
+
+## 2. Tecnología y estructura existente
+
+- Kotlin, Jetpack Compose, Material 3, Android Studio, Navigation Compose, ViewModel y Firebase Authentication / Cloud Firestore.
+- Paquete base: `com.example.dialinkapp`. Mantener la estructura existente y comprobar las firmas reales antes de editar.
+- Usar las versiones, catálogo Gradle y dependencias ya presentes; justificar cualquier nueva dependencia. No actualizar versiones o cambiar arquitectura sin necesidad y aprobación.
+
+```text
+app/src/main/java/com/example/dialinkapp/
+├── data/
+│   └── Patient.kt
+├── navigation/
+│   └── AppNavigation.kt
+├── repository/
+│   └── FirestoreRepo.kt
+├── screens/
+│   ├── authentication/
+│   │   ├── LoginPage.kt
+│   │   └── SignUpPage.kt
+│   ├── doctor/
+│   │   ├── HomeDoctor.kt
+│   │   └── PatientReport.kt
+│   ├── nurse/
+│   │   └── HomeNurse.kt
+│   └── patient/
+│       ├── Chat.kt
+│       ├── Guide.kt
+│       ├── History.kt
+│       ├── HomePatient.kt
+│       ├── Prescription.kt
+│       ├── RecordLiquid.kt
+│       └── RecordVitalSings.kt
+├── ui/theme/
+│   ├── Color.kt
+│   ├── Theme.kt
+│   ├── Type.kt
+│   ├── Shape.kt
+│   ├── Dimensions.kt
+│   ├── StatusColors.kt
+│   └── ThemePreview.kt
+├── AuthViewModel.kt
+└── MainActivity.kt
+```
+
+Esta estructura refleja la información comunicada por el equipo; verificarla contra el repositorio. Conservar `authentication` y los nombres actuales, incluidos posibles typos (`SingUpPage`, `RecordVitalSings`), salvo refactorización coordinada de todas las referencias y aprobada. No crear una segunda clase `Patient` sin revisar las existentes. Los recursos vectoriales se ubican en `app/src/main/res/drawable/`.
+
+## 3. Perfiles y funcionalidades
+
+- **Paciente**: acceso domiciliario, registro de constantes (peso, tensión arterial y otros campos según requisitos), registro de líquidos de diálisis, consulta de prescripción, historial, guías y formación, chat con enfermería, incidencias y citas.
+- **Enfermería**: supervisión de pacientes asignados, revisión y validación de registros, recomendaciones, comunicación y escalado de incidencias.
+- **Nefrólogo**: panel de pacientes asignados, alertas escaladas, informes/evolución, gestión de pautas y citas, pre-alta hospitalaria.
+- No existe rol independiente de Cuidador. En el planteamiento académico un familiar puede ayudar al paciente usando su perfil. No presentar compartir credenciales como una solución segura para producción; un eventual acceso delegado formal requerirá diseño y autorización específicos.
+- No agregar funcionalidades o roles fuera del alcance sin propuesta y aprobación. No automatizar cambios de tratamiento ni inventar umbrales de alerta: deben estar respaldados por requisitos clínicos validados. Diferenciar validación técnica del dato, estado administrativo y alerta clínica.
+
+## 4. Autenticación y vinculación clínica
+
+**Decisión aprobada: no existe registro libre convencional.**
+
+1. Pre-alta hospitalaria: un nefrólogo autorizado registra al paciente en el programa, vincula su nefrólogo y enfermero/a de enlace y genera un código único de vinculación entregado en consulta.
+2. `SignUpPage.kt` representa la activación de cuenta: DNI/NIE, código clínico y contraseña con confirmación. Validar la vinculación mediante backend de confianza, crear la cuenta en Firebase Auth y asociar el UID a la ficha clínica y al equipo asistencial. El rol lo determina el servidor, no el formulario.
+3. `LoginPage.kt` representa el acceso habitual con correo asociado y contraseña en el MVP. El DNI/NIE se reserva para la activación clínica prevista. El acceso habitual por DNI requeriría una solución adicional segura. No inventar correos ni exponer búsquedas públicas DNI→correo.
+4. Tras autenticar y verificar un perfil activo, navegar al panel correspondiente a su rol (`HomePatient`, `HomeNurse`, `HomeDoctor`; reconciliar las rutas reales existentes). No incluir selector de rol en el login ni registro libre de sanitarios. Eliminar pantallas protegidas del back stack al cerrar sesión y evitar regresar al acceso tras iniciar sesión.
+
+Modelo Firestore propuesto, pendiente de verificar/aprobar:
+- `users/{uid}`: identidad de acceso, `role`, `active` y referencia a paciente si corresponde. El acceso requiere `active` igual al booleano `true`.
+- `patients/{patientId}`: identidad clínica, UID vinculado, identificadores del equipo asistencial y estado de activación.
+- `activations/{activationId}`: referencia al paciente, verificador protegido del código, expiración y estado de consumo. Solo accesible desde backend de confianza.
+
+Reglas de seguridad obligatorias:
+- Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
+- No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.
+- Activación mediante operación de servidor (p. ej. Cloud Functions y Admin SDK, si el equipo aprueba el entorno). No permitir que el cliente liste códigos/fichas pendientes ni cree perfiles autorizados. Código de alta entropía, uso único, caducidad, verificador protegido, límites de intentos y errores genéricos que eviten enumeración de usuarios. Prever consumo concurrente, reintentos y recuperación ante fallos parciales entre Auth y Firestore; no afirmar que ambas operaciones son una única transacción.
+- No almacenar contraseñas en Firestore, logs ni estado persistente; no incluir credenciales, claves privadas, tokens o datos personales reales en el repositorio o prompts. Usar exclusivamente datos ficticios en pruebas. No registrar DNI, código o datos clínicos en logs.
+- No desplegar ni cambiar reglas, proveedores, cuentas, facturación o recursos remotos Firebase sin aprobación expresa. Priorizar Firebase Emulator Suite para pruebas locales; Cloud Functions en producción puede requerir un plan con facturación. No activar servicios de pago.
+- La recuperación de contraseña y el aprovisionamiento de sanitarios deberán diseñarse explícitamente; no fingir que están implementados.
+
+## 5. Sistema de diseño (ya definido)
+
+Reutilizar los archivos de `ui.theme`. No introducir una paleta distinta por perfil ni reemplazar el tema.
+
+- `AppTheme` aplica Material 3, tema claro de contraste medio por defecto, sin colores dinámicos. Tema oscuro preparado, pero no se considera validado. Usar `MaterialTheme.colorScheme` y sus parejas `on...`; evitar hexadecimales en las pantallas.
+- Colores base generados con Material Theme Builder; en el esquema claro medio: primary `#003D3B`, primaryContainer `#187976`, secondary `#023F1B`, tertiary `#103665`, error `#740006`, background `#F4FBF9`, surface `#F5FBF7`. `Color.kt` es la fuente de verdad.
+- Roboto nativa mediante `FontFamily.Default`, sin Google Fonts remotas. `AppTypography`: headlineLarge 28 sp, headlineMedium 24 sp, titleLarge 20 sp, bodyLarge 18 sp, bodyMedium 16 sp, bodySmall 14 sp, labelLarge 16 sp; usar estilos semánticos y respetar los demás valores de `Type.kt`.
+- `AppShapes`: radios extraSmall 4 dp, small 8 dp (formularios), medium 12 dp (botones), large 16 dp (tarjetas), extraLarge 24 dp (diálogos). Especificar `shape` cuando el componente no lo adopte automáticamente.
+- `Dimensions`: escala 4/8/16/24/32/48 dp, margen de pantalla y tarjeta 16 dp, separación de secciones 24 dp, botón mínimo 56 dp, campo mínimo 64 dp, objetivo táctil mínimo 48 dp, iconos 24/32/48 dp. Usar `heightIn(min = ...)` y permitir crecimiento con tamaño de texto; evitar alturas rígidas.
+- Material Symbols Rounded, fill 0, weight 400, grade 0, optical size 24; preferir recursos XML vectoriales `ic_*.xml` y `painterResource`. No referenciar un recurso inexistente. Verificar los recursos antes de usarlos; si faltan, señalarlo y proponer cómo incorporarlos, sin romper la compilación.
+- `StatusColors` (tema claro): éxito `#216E39` / `#E0F2E3`; advertencia `#8A5100` / `#FFF0D5`; alerta `#740006` / `#FFDAD6`; información `#254777` / `#D6E3FF`; pendiente `#4B5551` / `#E3EAE6`. Usar las parejas `on...` definidas. Errores de formularios con `MaterialTheme.colorScheme.error`; un registro guardado o validado no implica normalidad clínica.
+- Texto de interfaz en español, claro y consistente; sin títulos innecesariamente en mayúsculas. Mantener el logo existente si lo hay; no crear uno oficial del SAS ni atribuir aprobación institucional.
+
+## 6. Accesibilidad y UX
+
+Objetivo WCAG 2.1 AA aplicado al contexto móvil y buenas prácticas Android. Contraste mínimo 4,5:1 para texto normal, 3:1 para texto grande y elementos no textuales relevantes. Comprobar las combinaciones reales, no afirmar cumplimiento global solo por la paleta. Área táctil mínima 48 × 48 dp.
+
+- Etiquetas persistentes y unidades claras; estados y errores mediante texto e icono, nunca solo color. Descripciones accesibles en iconos interactivos; `contentDescription = null` si son decorativos y duplican el texto adyacente.
+- Respetar escalado de fuente (`sp`), TalkBack, orden de foco y navegación por teclado cuando proceda. Permitir scroll y manejar teclado/insets sin superponer ni cortar contenido.
+- Validar campos obligatorios, formatos y rangos coherentes con requisitos. Admitir separador decimal español donde corresponda. No introducir límites clínicos sin fuente o aprobación. Errores comprensibles junto a campos, carga, éxito y reintento; evitar envíos duplicados.
+- Comprobar vistas previas y emulador, con tamaño de fuente aumentado y pantallas pequeñas. No confundir una preview con una prueba funcional.
+
+## 7. Forma de trabajo con Codex
+
+### Metodología de programación del equipo
+
+- Respetar la sintaxis y la metodología utilizadas en clase. Seguir las instrucciones oficiales de configuración que proporciona el equipo y evitar alternativas innecesarias.
+- Usar Kotlin y Jetpack Compose con una arquitectura MVVM sencilla. Exponer el estado de pantalla con `LiveData` y mantener `MutableLiveData` dentro del `ViewModel`.
+- Lanzar las operaciones asíncronas con `viewModelScope.launch`. Usar funciones `suspend`, `await()` para las tareas de Firebase cuando esté disponible y `try/catch` para gestionar errores respetando la cancelación.
+- Usar Firebase Authentication para la identidad y centralizar el acceso a Firestore en `repository/FirestoreRepo.kt`. Preferir clases de datos sencillas, nombres descriptivos y comentarios breves en español.
+- Mantener solo las interfaces y mecanismos de sustitución imprescindibles para verificar la seguridad y las pruebas. Evitar capas, patrones, mecanismos de inyección y abstracciones innecesarias. Los dobles se definen en el código de pruebas.
+
+### Convenciones de nomenclatura
+
+- Escribir en inglés los paquetes, clases, funciones, variables, rutas, colecciones y campos de Firebase.
+- Escribir en español los comentarios del código y los textos visibles de la aplicación.
+- Usar los roles definitivos `PATIENT`, `NURSE` y `NEPHROLOGIST` en el código y en el campo `role` de Firestore.
+
+### Cambios y verificación
+
+- Las decisiones funcionales y de arquitectura se discuten con el equipo; implementar únicamente la tarea solicitada en cada prompt. Para tareas de análisis, no editar archivos.
+- Antes de editar, revisar estado Git, archivos afectados, firmas, rutas, dependencias y reglas. Respetar cambios locales propios o del compañero. No usar operaciones destructivas (reset --hard, clean, force push, etc.). No hacer commits, push, merge o despliegues salvo solicitud expresa.
+- Mantener cambios pequeños, cohesivos y fáciles de revisar; evitar duplicidades, refactorizaciones no relacionadas y dependencias innecesarias. Separar lógica de negocio/Firestore de los composables, siguiendo la arquitectura existente. No introducir una nueva capa o patrón sin justificación.
+- Comentar lo necesario y mantener convenciones Kotlin del repositorio. No usar datos de prueba ni bypass de autenticación en código de producción; los previews y emuladores pueden usar datos ficticios claramente aislados.
+- Verificar cambios con Gradle Wrapper desde la raíz en Windows (`.\gradlew.bat :app:assembleDebug` en PowerShell; `:app:testDebugUnitTest` y `:app:lintDebug` cuando proceda). En Unix, `./gradlew`. Confirmar tareas reales y entorno. No modificar JDK, SDK ni configuración global para forzar una compilación. Si una verificación no se ejecuta o falla, informar exactamente del motivo.
+- Al finalizar, indicar en español: archivos modificados, cambios funcionales, decisiones/supuestos, pruebas realmente ejecutadas y resultado, pasos manuales y pendientes. No afirmar que algo compila o funciona si no se ha verificado.
+
+## 8. Punto de partida conocido y prioridades inmediatas
+
+Las tareas 01, 01.1 y 01.2 corrigieron el acceso provisional, separaron `FirestoreRepo` y limitaron las rutas a la sesión autorizada. `SignUpPage.kt` y los paneles sanitarios siguen siendo provisionales. El estado de la configuración remota, las colecciones y las reglas de Firebase debe verificarse con el equipo.
+
+Orden propuesto: auditoría local sin cambios → confirmar modelo Firebase, proveedor de inicio de sesión y estrategia de activación segura → corregir autenticación y navegación → adaptar login/activación y paneles por rol → pruebas y documentación. Antes de implementar el flujo definitivo, acordar cómo ejecutar el backend de activación sin costes imprevistos y cómo aprovisionar las cuentas sanitarias. No construir un flujo clínico completo sobre autenticación simulada.
