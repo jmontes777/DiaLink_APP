@@ -1,8 +1,8 @@
 package com.example.dialinkapp.data
 
-data class Paciente(
+data class Patient(
     val uid: String = "",
     val email: String = "",
-    val nombre: String = "",
-    val rol: String = "paciente"
+    val name: String = "",
+    val role: String? = null
 )

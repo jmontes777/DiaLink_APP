@@ -46,7 +46,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
-import com.example.dialinkapp.AuthViewModel
 
 data class OptionBubble(
     val title: String,
@@ -56,7 +55,7 @@ data class OptionBubble(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomePatient(navController: NavHostController, authViewModel: AuthViewModel? = null) {
+fun HomePatient(navController: NavHostController, onSignOut: () -> Unit) {
     val options = listOf(
         OptionBubble(
             title = "Registrar\nConstantes",
@@ -108,19 +107,12 @@ fun HomePatient(navController: NavHostController, authViewModel: AuthViewModel? 
                     }
                 },
                 actions = {
-                    authViewModel?.let { vm ->
-                        IconButton(onClick = {
-                            vm.signout()
-                            navController.navigate("Login") {
-                                popUpTo(0)
-                            }
-                        }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                                contentDescription = "Cerrar Sesión",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                    IconButton(onClick = onSignOut) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                            contentDescription = "Cerrar sesión",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -183,11 +175,6 @@ fun HomePatient(navController: NavHostController, authViewModel: AuthViewModel? 
             }
         }
     }
-}
-
-@Composable
-fun HomePaciente(navController: NavHostController, authViewModel: AuthViewModel? = null) {
-    HomePatient(navController = navController, authViewModel = authViewModel)
 }
 
 @Composable

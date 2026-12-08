@@ -1,13 +1,19 @@
 package com.example.dialinkapp.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.livedata.observeAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.dialinkapp.AuthState
 import com.example.dialinkapp.AuthViewModel
-import com.example.dialinkapp.screens.autentication.LoginPage
-import com.example.dialinkapp.screens.autentication.SingUpPage
+import com.example.dialinkapp.UserRole
+import com.example.dialinkapp.screens.authentication.LoginPage
+import com.example.dialinkapp.screens.authentication.SignUpPage
+import com.example.dialinkapp.screens.doctor.HomeDoctor
+import com.example.dialinkapp.screens.nurse.HomeNurse
 import com.example.dialinkapp.screens.patient.ChatScreen
 import com.example.dialinkapp.screens.patient.GuideScreen
 import com.example.dialinkapp.screens.patient.HistoryScreen
@@ -16,22 +22,55 @@ import com.example.dialinkapp.screens.patient.PrescriptionScreen
 import com.example.dialinkapp.screens.patient.RecordLiquidScreen
 import com.example.dialinkapp.screens.patient.RecordVitalSignsScreen
 
-@Composable
-fun AppNavigation() {
-    val navController = rememberNavController()
-    val authViewModel: AuthViewModel = viewModel()
+private const val LOGIN = "Login"
+private const val ACTIVATION = "SignUpPage"
+private const val HOME_PATIENT = "HomePatient"
+private const val HOME_NURSE = "HomeNurse"
+private const val HOME_DOCTOR = "HomeDoctor"
 
-    NavHost(navController = navController, startDestination = "HomePaciente") {
-        composable(route = "Login") { LoginPage(navController, authViewModel) }
-        composable(route = "SingUp") { SingUpPage() }
-        composable(route = "SignUpPage") { SingUpPage() }
-        composable(route = "HomePaciente") { HomePatient(navController, authViewModel) }
-        composable(route = "HomePatient") { HomePatient(navController, authViewModel) }
-        composable(route = "RecordVitalSigns") { RecordVitalSignsScreen(navController) }
-        composable(route = "RecordLiquid") { RecordLiquidScreen(navController) }
-        composable(route = "Prescription") { PrescriptionScreen(navController) }
-        composable(route = "History") { HistoryScreen(navController) }
-        composable(route = "Guide") { GuideScreen(navController) }
-        composable(route = "Chat") { ChatScreen(navController) }
+@Composable
+fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
+    val state = authViewModel.authState.observeAsState(AuthState.Loading)
+    val session = state.value as? AuthState.Authenticated
+    val role = session?.role
+    val startDestination = when (role) {
+        null -> LOGIN
+        UserRole.PATIENT -> HOME_PATIENT
+        UserRole.NURSE -> HOME_NURSE
+        UserRole.NEPHROLOGIST -> HOME_DOCTOR
+    }
+
+    // Al cambiar de sesión o rol se crea otro controlador y se descarta la pila anterior.
+    key(session?.uid, role) {
+        val navController = rememberNavController()
+        NavHost(navController = navController, startDestination = startDestination) {
+            when (role) {
+                null -> {
+                    composable(LOGIN) {
+                        LoginPage(
+                            authState = state.value,
+                            onLogin = authViewModel::login,
+                            onActivateAccount = {
+                                navController.navigate(ACTIVATION) { launchSingleTop = true }
+                            }
+                        )
+                    }
+                    composable(ACTIVATION) {
+                        SignUpPage(onBack = { navController.popBackStack() })
+                    }
+                }
+                UserRole.PATIENT -> {
+                    composable(HOME_PATIENT) { HomePatient(navController, authViewModel::signOut) }
+                    composable("RecordVitalSigns") { RecordVitalSignsScreen(navController) }
+                    composable("RecordLiquid") { RecordLiquidScreen(navController) }
+                    composable("Prescription") { PrescriptionScreen(navController) }
+                    composable("History") { HistoryScreen(navController) }
+                    composable("Guide") { GuideScreen(navController) }
+                    composable("Chat") { ChatScreen(navController) }
+                }
+                UserRole.NURSE -> composable(HOME_NURSE) { HomeNurse(authViewModel::signOut) }
+                UserRole.NEPHROLOGIST -> composable(HOME_DOCTOR) { HomeDoctor(authViewModel::signOut) }
+            }
+        }
     }
 }
