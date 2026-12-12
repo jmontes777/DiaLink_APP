@@ -2,7 +2,7 @@
 
 ## 1. Contexto y alcance
 
-DiaLink es un proyecto universitario de dos integrantes (6 ECTS, 300 horas totales de trabajo del equipo; presupuesto estimado de la memoria: 8.767,50 €). Es una aplicación Android para el seguimiento y la gestión de la diálisis peritoneal domiciliaria en el contexto del PAI de Enfermedad Renal Crónica Avanzada (ERCA), SAS y marco MADEJA. Es un prototipo académico, no una plataforma oficial ni validada para uso clínico real.
+DiaLink es un proyecto universitario de 6 ECTS realizado por Javier y Miguel. Las 150 horas por integrante (300 en total) son una referencia académica orientativa y no limitan el tiempo de desarrollo. El presupuesto estimado de la memoria es de 8.767,50 €. Es una aplicación Android para el seguimiento y la gestión de la diálisis peritoneal domiciliaria en el contexto del PAI de Enfermedad Renal Crónica Avanzada (ERCA), SAS y marco MADEJA. Es un prototipo académico, no una plataforma oficial ni validada para uso clínico real.
 
 La memoria ya incluye introducción, estudio previo (planificación, Gantt, presupuesto y riesgos), análisis (IRQ, FRQ, NFR, casos de uso y trazabilidad) y diseño (Moqups y competencia). La fase actual es la implementación. Priorizar el MVP y evitar sobreingeniería. No inventar requisitos clínicos ni identificadores de requisitos; consultar la documentación si está disponible y señalar discrepancias.
 
@@ -133,3 +133,34 @@ Objetivo WCAG 2.1 AA aplicado al contexto móvil y buenas prácticas Android. Co
 Las tareas 01, 01.1 y 01.2 corrigieron el acceso provisional, separaron `FirestoreRepo` y limitaron las rutas a la sesión autorizada. `SignUpPage.kt` y los paneles sanitarios siguen siendo provisionales. El estado de la configuración remota, las colecciones y las reglas de Firebase debe verificarse con el equipo.
 
 Orden propuesto: auditoría local sin cambios → confirmar modelo Firebase, proveedor de inicio de sesión y estrategia de activación segura → corregir autenticación y navegación → adaptar login/activación y paneles por rol → pruebas y documentación. Antes de implementar el flujo definitivo, acordar cómo ejecutar el backend de activación sin costes imprevistos y cómo aprovisionar las cuentas sanitarias. No construir un flujo clínico completo sobre autenticación simulada.
+
+## 9. Requisitos mínimos obligatorios de la asignatura
+
+### Criterios de la profesora
+
+- Pantalla de login y registro.
+- Gestión de usuarios mediante Firebase Authentication.
+- Variedad de composables, como textos, botones e imágenes.
+- Barra de menú.
+- Almacenamiento de datos en Firestore.
+- Uso de uno o varios de estos componentes: `DatePicker`, `TimePicker`, `ExposedDropdownMenuBox` y `LazyColumn`.
+- Comunicación entre pantallas mediante `composable`.
+
+También se valorará el uso de componentes y funcionalidades no vistos en la asignatura.
+
+### Aplicación en DiaLink
+
+- `LoginPage` para el acceso habitual.
+- `SignUpPage` para la activación clínica de cuentas previamente autorizadas, sin registro libre. Queda pendiente confirmar con la profesora si esta activación cumple el requisito académico de registro.
+- Firebase Authentication para la gestión de usuarios.
+- Composables variados, como textos, botones e imágenes, con el sistema de diseño existente.
+- `NavigationBar` y `NavigationBarItem` para la barra de navegación adaptada a cada perfil.
+- Cloud Firestore para almacenar información asistencial.
+- `DatePicker` y `TimePicker` para citas y registros.
+- `ExposedDropdownMenuBox` para formularios y selección de opciones.
+- `LazyColumn` para historiales, pacientes, alertas y mensajes.
+- Navegación con `NavHost` y `composable`, pasando parámetros entre pantallas.
+
+Como funcionalidades adicionales, se valorará implementar autenticación por roles, vinculación clínica, reglas de seguridad, validaciones, escalado de incidencias y gráficas de evolución.
+
+Mantener la metodología sencilla utilizada en clase, la nomenclatura en inglés, los comentarios en español y el sistema de diseño existente. Comprobar estos requisitos durante el desarrollo y en las pruebas finales.
