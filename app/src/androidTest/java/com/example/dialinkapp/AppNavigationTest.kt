@@ -31,13 +31,13 @@ class AppNavigationTest {
         compose.setContent { AppTheme { AppNavigation(model) } }
 
         compose.onNodeWithText("Panel de Paciente").assertExists()
-        compose.onNodeWithText("Registrar\nConstantes").performClick()
-        compose.onNodeWithText("Registrar Constantes Vitales").assertExists()
+        compose.onNodeWithText("Registrar constantes").performClick()
+        compose.onNodeWithText("Registro de constantes").assertExists()
 
         compose.runOnIdle { model.signOut() }
         compose.onNodeWithText("Iniciar sesión").assertExists()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithText("Registrar Constantes Vitales").assertDoesNotExist()
+        compose.onNodeWithText("Registro de constantes").assertDoesNotExist()
         compose.onNodeWithText("Panel de Paciente").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, backAtPublicRoot) }
     }

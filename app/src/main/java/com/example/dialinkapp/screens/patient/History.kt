@@ -34,6 +34,9 @@ fun HistoryScreen(navController: NavHostController) {
                     }
                 }
             )
+        },
+        bottomBar = {
+            PatientBottomBar(navController = navController, currentRoute = PATIENT_HISTORY_ROUTE)
         }
     ) { paddingValues ->
         Box(

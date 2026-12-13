@@ -34,6 +34,9 @@ fun ChatScreen(navController: NavHostController) {
                     }
                 }
             )
+        },
+        bottomBar = {
+            PatientBottomBar(navController = navController, currentRoute = PATIENT_CHAT_ROUTE)
         }
     ) { paddingValues ->
         Box(

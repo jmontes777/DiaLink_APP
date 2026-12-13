@@ -1,0 +1,77 @@
+rules_version = '2';
+
+// PROPUESTA de reglas de DiaLink. NO desplegada: revisar con el equipo y probar
+// en Firebase Emulator Suite antes de publicarla en la consola.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Usuario autenticado con perfil activo y rol PATIENT en users/{uid}
+    function isActivePatient() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'PATIENT';
+    }
+
+    // El documento pertenece al paciente autenticado
+    function ownsExisting() {
+      return resource.data.patientUid == request.auth.uid;
+    }
+
+    // Registro diario de constantes (IRQ-0002). Solo validación técnica, sin límites clínicos
+    function validDailyRecord(d) {
+      return d.keys().hasAll(['patientUid', 'createdAt', 'weightKg', 'systolic',
+                              'diastolic', 'orificeStatus', 'status'])
+        && d.keys().hasOnly(['patientUid', 'createdAt', 'weightKg', 'systolic',
+                             'diastolic', 'orificeStatus', 'status', 'notes'])
+        && d.patientUid == request.auth.uid
+        && d.createdAt == request.time
+        && d.weightKg is number && d.weightKg > 0
+        && d.systolic is int && d.systolic > 0
+        && d.diastolic is int && d.diastolic > 0
+        && d.orificeStatus in ['GOOD', 'MEDIUM', 'BAD']
+        && d.status == 'PENDING'
+        && (!('notes' in d) || d.notes is string);
+    }
+
+    // Intercambio de líquido peritoneal (IRQ-0003)
+    function validExchange(d) {
+      return d.keys().hasAll(['patientUid', 'createdAt', 'exchangeNumber',
+                              'drainedVolumeMl', 'appearance'])
+        && d.keys().hasOnly(['patientUid', 'createdAt', 'exchangeNumber',
+                             'drainedVolumeMl', 'appearance'])
+        && d.patientUid == request.auth.uid
+        && d.createdAt == request.time
+        && d.exchangeNumber is int && d.exchangeNumber >= 1
+        && d.drainedVolumeMl is number && d.drainedVolumeMl > 0
+        && d.appearance in ['CLEAR', 'CLOUDY', 'HEMATIC'];
+    }
+
+    // Regla ya publicada: cada usuario puede consultar su propio perfil
+    match /users/{uid} {
+      allow get: if request.auth != null
+                 && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // El paciente crea y lee solo sus registros. No puede modificarlos ni borrarlos,
+    // así que tampoco puede cambiar "status" (lo hará enfermería en otra tarea).
+    // Los listados deben filtrar por patientUid == uid para que la regla los permita.
+    match /dailyRecords/{recordId} {
+      allow get, list: if isActivePatient() && ownsExisting();
+      allow create: if isActivePatient() && validDailyRecord(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    match /exchanges/{exchangeId} {
+      allow get, list: if isActivePatient() && ownsExisting();
+      allow create: if isActivePatient() && validExchange(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // Denegar el acceso al resto de documentos
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

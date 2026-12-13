@@ -1,31 +1,23 @@
 package com.example.dialinkapp.screens.patient
 
-import androidx.compose.foundation.background
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Medication
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,62 +32,48 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
+import com.example.dialinkapp.R
+import com.example.dialinkapp.ui.theme.AppTheme
+import com.example.dialinkapp.ui.theme.Dimensions
 
-data class OptionBubble(
+// Acceso rápido del panel del paciente
+data class PatientOption(
     val title: String,
-    val icon: ImageVector,
+    @DrawableRes val iconRes: Int,
     val route: String
 )
+
+// Accesos del panel principal según los Moqups (figura 4.3 de la memoria)
+private val patientOptions = listOf(
+    PatientOption("Registrar constantes", R.drawable.ic_monitor_heart, "RecordVitalSigns"),
+    PatientOption("Registrar líquido", R.drawable.ic_water_drop, "RecordLiquid"),
+    PatientOption("Ver prescripción", R.drawable.ic_prescriptions, "Prescription"),
+    PatientOption("Ver historial", R.drawable.ic_monitoring, PATIENT_HISTORY_ROUTE),
+    PatientOption("Guías y formación", R.drawable.ic_menu_book, PATIENT_GUIDE_ROUTE),
+    PatientOption("Chat con enfermería", R.drawable.ic_chat_info, PATIENT_CHAT_ROUTE)
+)
+
+// Altura mínima de los botones de la cuadrícula; crecen si el texto lo necesita
+private val optionMinHeight = 120.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomePatient(navController: NavHostController, onSignOut: () -> Unit) {
-    val options = listOf(
-        OptionBubble(
-            title = "Registrar\nConstantes",
-            icon = Icons.Default.Favorite,
-            route = "RecordVitalSigns"
-        ),
-        OptionBubble(
-            title = "Registrar\nLíquido",
-            icon = Icons.Default.WaterDrop,
-            route = "RecordLiquid"
-        ),
-        OptionBubble(
-            title = "Ver\nPrescripción",
-            icon = Icons.Default.Medication,
-            route = "Prescription"
-        ),
-        OptionBubble(
-            title = "Ver\nHistorial",
-            icon = Icons.Default.History,
-            route = "History"
-        ),
-        OptionBubble(
-            title = "Guías y\nFormación",
-            icon = Icons.Default.MenuBook,
-            route = "Guide"
-        ),
-        OptionBubble(
-            title = "Chat con\nEnfermería",
-            icon = Icons.Default.Chat,
-            route = "Chat"
-        )
-    )
-
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
+                        // El nombre del paciente se mostrará cuando AuthViewModel exponga el perfil
                         Text(
-                            text = "DiaLink",
+                            text = "¡Hola!",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -107,127 +85,186 @@ fun HomePatient(navController: NavHostController, onSignOut: () -> Unit) {
                     }
                 },
                 actions = {
+                    IconButton(onClick = { navController.navigate(PATIENT_CHAT_ROUTE) }) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_chat_info),
+                            contentDescription = "Abrir chat con enfermería"
+                        )
+                    }
                     IconButton(onClick = onSignOut) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                            contentDescription = "Cerrar sesión",
-                            tint = MaterialTheme.colorScheme.onSurface
+                            painter = painterResource(R.drawable.ic_logout),
+                            contentDescription = "Cerrar sesión"
                         )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
         },
+        bottomBar = {
+            PatientBottomBar(navController = navController, currentRoute = PATIENT_HOME_ROUTE)
+        },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Banner de Bienvenida usando la paleta del tema
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                tonalElevation = 2.dp
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "¡Hola!",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Selecciona una opción para continuar",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                        )
-                    }
-                }
-            }
+        // La próxima cita queda pendiente hasta que exista su modelo en Firestore
+        HomePatientContent(
+            nextAppointment = null,
+            onOptionClick = { route -> navController.navigate(route) },
+            modifier = Modifier.padding(paddingValues)
+        )
+    }
+}
 
-            // Grid con las 6 Burbujas del mismo color del tema
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(options) { item ->
-                    BubbleButton(option = item) {
-                        navController.navigate(item.route)
-                    }
-                }
+// Contenido sin navegación ni Firebase, para poder usarlo en previews
+@Composable
+fun HomePatientContent(
+    nextAppointment: String?,
+    onOptionClick: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // Con letra muy grande se pasa a una columna para no partir palabras
+    val columns = if (LocalDensity.current.fontScale > 1.3f) 1 else 2
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(Dimensions.screenPadding),
+        horizontalArrangement = Arrangement.spacedBy(Dimensions.spacingMedium),
+        verticalArrangement = Arrangement.spacedBy(Dimensions.spacingMedium)
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            NextAppointmentCard(nextAppointment = nextAppointment)
+        }
+        items(patientOptions) { option ->
+            PatientOptionButton(option = option, onClick = { onOptionClick(option.route) })
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            IncidentButton()
+        }
+    }
+}
+
+@Composable
+private fun NextAppointmentCard(nextAppointment: String?) {
+    // Blanco sobre primary (#003D3B): contraste superior a 12:1
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary
+    ) {
+        Row(
+            modifier = Modifier.padding(Dimensions.cardPadding),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_calendar_month),
+                contentDescription = null,
+                modifier = Modifier.size(Dimensions.iconLarge)
+            )
+            Spacer(modifier = Modifier.width(Dimensions.spacingMedium))
+            Column {
+                Text(
+                    text = "Próxima cita",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = nextAppointment ?: "Las citas aún no están disponibles en la aplicación",
+                    style = MaterialTheme.typography.bodyLarge
+                )
             }
         }
     }
 }
 
 @Composable
-fun BubbleButton(
-    option: OptionBubble,
-    onClick: () -> Unit
-) {
-    // Usamos el mismo color del tema (secondaryContainer y onSecondaryContainer) para las 6 burbujas
-    val bubbleColor = MaterialTheme.colorScheme.secondaryContainer
-    val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-    val iconBgColor = MaterialTheme.colorScheme.surface
-
+private fun PatientOptionButton(option: PatientOption, onClick: () -> Unit) {
+    // Blanco sobre primaryContainer (#187976): contraste aproximado de 5,2:1
     Card(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1f),
-        shape = CircleShape,
-        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+            .heightIn(min = optionMinHeight),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
-            containerColor = bubbleColor,
-            contentColor = contentColor
-        )
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = Dimensions.cardElevation)
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp),
+                .fillMaxWidth()
+                .heightIn(min = optionMinHeight)
+                .padding(Dimensions.spacingMedium),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .background(iconBgColor, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = option.icon,
-                    contentDescription = option.title.replace("\n", " "),
-                    tint = contentColor,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
+            Icon(
+                painter = painterResource(option.iconRes),
+                // Decorativo: el texto ya describe la opción
+                contentDescription = null,
+                modifier = Modifier.size(Dimensions.iconLarge)
+            )
+            Spacer(modifier = Modifier.size(Dimensions.spacingSmall))
             Text(
                 text = option.title,
-                textAlign = TextAlign.Center,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = contentColor,
-                lineHeight = 16.sp
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center
             )
         }
+    }
+}
+
+@Composable
+private fun IncidentButton() {
+    // Las incidencias aún no tienen pantalla ni datos: el botón se muestra desactivado
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Button(
+            onClick = {},
+            enabled = false,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = Dimensions.buttonHeight),
+            shape = MaterialTheme.shapes.medium,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError
+            )
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_warning),
+                contentDescription = null,
+                modifier = Modifier.size(Dimensions.iconMedium)
+            )
+            Spacer(modifier = Modifier.width(Dimensions.spacingSmall))
+            Text(text = "Notificar incidencia", style = MaterialTheme.typography.labelLarge)
+        }
+        Text(
+            text = "Disponible próximamente",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = Dimensions.spacingExtraSmall)
+        )
+    }
+}
+
+@Preview(name = "Panel del paciente", showBackground = true, widthDp = 360, heightDp = 800)
+@Preview(name = "Panel del paciente - fuente 200 %", showBackground = true, widthDp = 320, heightDp = 560, fontScale = 2f)
+@Composable
+private fun HomePatientContentPreview() {
+    AppTheme {
+        // Dato ficticio solo para la vista previa
+        HomePatientContent(
+            nextAppointment = "Faltan 12 días (dato ficticio)",
+            onOptionClick = {}
+        )
     }
 }
