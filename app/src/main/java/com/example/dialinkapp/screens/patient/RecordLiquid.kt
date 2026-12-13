@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
@@ -23,14 +24,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
+import com.example.dialinkapp.data.DailyRecordOption
 import com.example.dialinkapp.ui.theme.AppTheme
 import com.example.dialinkapp.ui.theme.Dimensions
 
 @Composable
 fun RecordLiquidScreen(
     navController: NavHostController,
+    initialRecordId: String? = null,
     viewModel: RecordLiquidViewModel = viewModel()
 ) {
+    val records by viewModel.records.observeAsState(RecordListState.Loading)
     val errors by viewModel.errors.observeAsState(LiquidErrors())
     val saveState by viewModel.saveState.observeAsState(SaveState.Idle)
 
@@ -44,6 +48,12 @@ fun RecordLiquidScreen(
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         RecordLiquidContent(
+            records = records,
+            initialRecordId = initialRecordId,
+            onReload = viewModel::reload,
+            onRegisterVitals = {
+                navController.navigate("RecordVitalSigns") { popUpTo(PATIENT_HOME_ROUTE) }
+            },
             errors = errors,
             saveState = saveState,
             onEdit = viewModel::onFormEdited,
@@ -59,10 +69,14 @@ fun RecordLiquidScreen(
 // Registro de un intercambio de líquido peritoneal (FRQ-0003, IRQ-0003)
 @Composable
 fun RecordLiquidContent(
+    records: RecordListState,
+    initialRecordId: String?,
+    onReload: () -> Unit,
+    onRegisterVitals: () -> Unit,
     errors: LiquidErrors,
     saveState: SaveState,
     onEdit: () -> Unit,
-    onSave: (Int?, String, LiquidAppearance?) -> Unit,
+    onSave: (Int?, String, LiquidAppearance?, String?, Long?, Long?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var exchangeNumber by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -70,7 +84,7 @@ fun RecordLiquidContent(
     var appearance by rememberSaveable { mutableStateOf<LiquidAppearance?>(null) }
     // Mientras se guarda no se editan los campos
     val editable = saveState != SaveState.Saving
-    val submit = { onSave(exchangeNumber, amount, appearance) }
+    var selectedId by rememberSaveable(initialRecordId) { mutableStateOf(initialRecordId) }
 
     Column(
         modifier = modifier
@@ -79,6 +93,59 @@ fun RecordLiquidContent(
             .padding(Dimensions.screenPadding),
         verticalArrangement = Arrangement.spacedBy(Dimensions.spacingMedium)
     ) {
+        FormSectionTitle("Registro de constantes")
+        when (records) {
+            RecordListState.Loading -> {
+                Text("Consultando tus registros…")
+                return@Column
+            }
+            RecordListState.Error -> {
+                FormErrorText("No se han podido consultar tus constantes. Comprueba tu conexión y tu acceso.")
+                FormAction("Reintentar", onClick = onReload)
+                return@Column
+            }
+            is RecordListState.Loaded -> Unit
+        }
+        val options = records.records
+        val selected = options.find { it.id == selectedId }
+        if (options.isEmpty()) {
+            Text("Todavía no hay constantes confirmadas. Regístralas antes de guardar el intercambio.")
+            FormAction("Registrar constantes", onClick = onRegisterVitals)
+            FormAction("Actualizar registros", onClick = onReload)
+            return@Column
+        }
+        FormDropdownField(
+            label = "Constantes de la jornada",
+            options = options,
+            selected = selected,
+            optionLabel = { recordLabel(it.recordedAtMillis) + " · " + (options.indexOf(it) + 1) },
+            onSelect = { selectedId = it.id; onEdit() },
+            error = errors.dailyRecord,
+            enabled = editable
+        )
+        if (selected == null) {
+            Text("Elige las constantes correspondientes al intercambio o registra unas nuevas.")
+            FormAction("Registrar constantes", onClick = onRegisterVitals)
+            return@Column
+        }
+
+        val day = pickerDay(selected.recordedAtMillis)
+        var startDay by rememberSaveable(selected.id) { mutableStateOf(day) }
+        var endDay by rememberSaveable(selected.id) { mutableStateOf(day) }
+        var start by rememberSaveable(selected.id) { mutableStateOf<Int?>(null) }
+        var end by rememberSaveable(selected.id) { mutableStateOf<Int?>(null) }
+        FormSectionTitle("Horario del intercambio")
+        Text("Hora de Madrid. Si acabaste después de medianoche, cambia la fecha de fin.")
+        ExchangeDateTime("inicio", startDay, start, editable,
+            onDay = { startDay = it; onEdit() }, onTime = { start = it; onEdit() })
+        ExchangeDateTime("fin", endDay, end, editable,
+            onDay = { endDay = it; onEdit() }, onTime = { end = it; onEdit() })
+        errors.interval?.let { FormErrorText(it) }
+
+        val submit = {
+            onSave(exchangeNumber, amount, appearance, selected.id,
+                madridTime(startDay, start), madridTime(endDay, end))
+        }
         FormSectionTitle("Número de toma")
         FormDropdownField(
             label = "Toma",
@@ -124,10 +191,14 @@ fun RecordLiquidContent(
 private fun RecordLiquidPreview() {
     AppTheme {
         RecordLiquidContent(
+            records = RecordListState.Loaded(listOf(DailyRecordOption("preview", 0L))),
+            initialRecordId = "preview",
+            onRegisterVitals = {},
+            onReload = {},
             errors = LiquidErrors(appearance = "Selecciona el aspecto del líquido"),
-            saveState = SaveState.Saved,
+            saveState = SaveState.Idle,
             onEdit = {},
-            onSave = { _, _, _ -> }
+            onSave = { _, _, _, _, _, _ -> }
         )
     }
 }

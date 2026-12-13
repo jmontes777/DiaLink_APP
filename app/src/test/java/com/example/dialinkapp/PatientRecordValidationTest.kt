@@ -11,6 +11,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.example.dialinkapp.screens.patient.madridTime
+import com.example.dialinkapp.screens.patient.pickerDay
+import java.time.Instant
 
 // Pruebas de la validación técnica de los formularios del paciente (sin límites clínicos)
 class PatientRecordValidationTest {
@@ -60,5 +63,40 @@ class PatientRecordValidationTest {
         assertNotNull(errors.exchangeNumber)
         assertNotNull(errors.amount)
         assertNotNull(errors.appearance)
+    }
+
+    @Test
+    fun decimalsMustBeFinite() {
+        for (text in listOf("1e309", "NaN", "Infinity", "-Infinity")) {
+            assertNull(parseDecimal(text))
+            assertFalse(validateVitalSigns(text, "1", "1", OrificeStatus.GOOD).isValid)
+            assertFalse(validateLiquid(1, text, LiquidAppearance.CLEAR).isValid)
+        }
+    }
+
+    @Test
+    fun exchangeOptionsMatchSelector() {
+        for (number in listOf(-1, 0, 4)) {
+            assertFalse(validateLiquid(number, "1", LiquidAppearance.CLEAR).isValid)
+        }
+        for (number in 1..3) {
+            assertTrue(validateLiquid(number, "1", LiquidAppearance.CLEAR).isValid)
+        }
+    }
+
+    @Test
+    fun madridMidnightUsesTheNextCalendarDay() {
+        val start = Instant.parse("2026-12-12T22:50:00Z").toEpochMilli()
+        val end = Instant.parse("2026-12-12T23:10:00Z").toEpochMilli()
+        assertEquals(start, madridTime(pickerDay(start), 23 * 60 + 50))
+        assertEquals(end, madridTime(pickerDay(end), 10))
+        assertNull(madridTime(pickerDay(start), null))
+    }
+
+    @Test
+    fun daylightSavingGapIsNotSilentlyShifted() {
+        val day = Instant.parse("2026-03-29T00:00:00Z").toEpochMilli()
+        assertNull(madridTime(day, 150))
+        assertEquals(day + 90 * 60_000, madridTime(day, 210))
     }
 }

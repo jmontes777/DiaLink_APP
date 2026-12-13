@@ -7,6 +7,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import androidx.navigation.NavType
 import com.example.dialinkapp.AuthState
 import com.example.dialinkapp.AuthViewModel
 import com.example.dialinkapp.UserRole
@@ -62,7 +64,16 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                 UserRole.PATIENT -> {
                     composable(HOME_PATIENT) { HomePatient(navController, authViewModel::signOut) }
                     composable("RecordVitalSigns") { RecordVitalSignsScreen(navController) }
-                    composable("RecordLiquid") { RecordLiquidScreen(navController) }
+                    composable(
+                        "RecordLiquid?dailyRecordId={dailyRecordId}",
+                        arguments = listOf(navArgument("dailyRecordId") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        })
+                    ) { entry ->
+                        RecordLiquidScreen(navController, entry.arguments?.getString("dailyRecordId"))
+                    }
                     composable("Prescription") { PrescriptionScreen(navController) }
                     composable("History") { HistoryScreen(navController) }
                     composable("Guide") { GuideScreen(navController) }

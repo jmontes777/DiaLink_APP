@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 // Estado del orificio de salida del catéter (FRQ-0002)
 enum class OrificeStatus(val label: String) {
@@ -22,13 +23,13 @@ enum class OrificeStatus(val label: String) {
 sealed class SaveState {
     object Idle : SaveState()
     object Saving : SaveState()
-    object Saved : SaveState()
+    data class Saved(val id: String) : SaveState()
     data class Error(val message: String) : SaveState()
 }
 
 // Mensaje genérico: no se muestran detalles técnicos ni datos clínicos
 const val SAVE_ERROR_MESSAGE =
-    "No se ha podido guardar el registro. Comprueba tu conexión e inténtalo de nuevo."
+    "No se ha confirmado el guardado. Reintenta sin cambiar los datos para comprobar el envío."
 
 // Mensajes de error por campo; null significa que el campo es correcto
 data class VitalSignsErrors(
@@ -47,11 +48,13 @@ data class DailyRecordData(
     val systolic: Int,
     val diastolic: Int,
     val orificeStatus: OrificeStatus,
-    val notes: String?
+    val notes: String?,
+    val id: String = UUID.randomUUID().toString(),
+    val recordedAtMillis: Long = System.currentTimeMillis()
 )
 
 // Convierte texto a número admitiendo la coma decimal española
-fun parseDecimal(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
+fun parseDecimal(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
 
 // Validación técnica del formato. No aplica límites clínicos: no hay requisitos validados para ellos
 fun validateDecimalField(text: String, emptyMessage: String): String? {
@@ -85,6 +88,8 @@ class RecordVitalSignsViewModel internal constructor(
     // En la app se guarda en Firestore; las pruebas sustituyen esta función por un doble
     constructor() : this(saveRecord = { record ->
         FirestoreRepo().saveDailyRecord(
+            id = record.id,
+            recordedAtMillis = record.recordedAtMillis,
             weightKg = record.weightKg,
             systolic = record.systolic,
             diastolic = record.diastolic,
@@ -99,9 +104,11 @@ class RecordVitalSignsViewModel internal constructor(
     private val _saveState = MutableLiveData<SaveState>(SaveState.Idle)
     val saveState: LiveData<SaveState> = _saveState
 
+    private var pending: DailyRecordData? = null
+
     fun save(weight: String, systolic: String, diastolic: String, orifice: OrificeStatus?, notes: String) {
         // Evita envíos duplicados mientras hay un guardado en curso o ya terminado
-        if (_saveState.value == SaveState.Saving || _saveState.value == SaveState.Saved) return
+        if (_saveState.value == SaveState.Saving || _saveState.value is SaveState.Saved) return
 
         val result = validateVitalSigns(weight, systolic, diastolic, orifice)
         _errors.value = result
@@ -110,7 +117,7 @@ class RecordVitalSignsViewModel internal constructor(
             return
         }
 
-        val record = DailyRecordData(
+        val record = pending ?: DailyRecordData(
             weightKg = parseDecimal(weight) ?: return,
             systolic = systolic.trim().toInt(),
             diastolic = diastolic.trim().toInt(),
@@ -118,11 +125,12 @@ class RecordVitalSignsViewModel internal constructor(
             notes = notes.trim().ifBlank { null }
         )
 
+        pending = record
         _saveState.value = SaveState.Saving
         viewModelScope.launch {
             try {
                 saveRecord(record)
-                _saveState.value = SaveState.Saved
+                _saveState.value = SaveState.Saved(record.id)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -134,6 +142,7 @@ class RecordVitalSignsViewModel internal constructor(
     // Al editar un campo se permite un nuevo envío, salvo si hay uno en curso
     fun onFormEdited() {
         if (_saveState.value != SaveState.Saving) {
+            pending = null
             _saveState.value = SaveState.Idle
         }
     }

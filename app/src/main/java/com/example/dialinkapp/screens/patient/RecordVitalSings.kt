@@ -19,6 +19,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,6 +68,11 @@ fun RecordVitalSignsScreen(
             saveState = saveState,
             onEdit = viewModel::onFormEdited,
             onSave = viewModel::save,
+            onRegisterLiquid = { id ->
+                navController.navigate("RecordLiquid?dailyRecordId=$id") {
+                    popUpTo(PATIENT_HOME_ROUTE)
+                }
+            },
             modifier = Modifier
                 .padding(paddingValues)
                 .consumeWindowInsets(paddingValues)
@@ -81,6 +87,7 @@ fun RecordVitalSignsContent(
     saveState: SaveState,
     onEdit: () -> Unit,
     onSave: (String, String, String, OrificeStatus?, String) -> Unit,
+    onRegisterLiquid: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     // rememberSaveable conserva lo escrito al girar la pantalla
@@ -153,6 +160,15 @@ fun RecordVitalSignsContent(
         Spacer(modifier = Modifier.size(Dimensions.spacingSmall))
         SaveRecordButton(saveState = saveState, onClick = submit)
         SaveStatusMessage(saveState = saveState, onRetry = submit)
+        if (saveState is SaveState.Saved) {
+            OutlinedButton(
+                onClick = { onRegisterLiquid(saveState.id) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight),
+                shape = MaterialTheme.shapes.medium
+            ) {
+                Text("Registrar líquido con estas constantes")
+            }
+        }
     }
 }
 
@@ -239,7 +255,8 @@ private fun RecordVitalSignsPreview() {
             errors = VitalSignsErrors(weight = "Introduce tu peso"),
             saveState = SaveState.Error(SAVE_ERROR_MESSAGE),
             onEdit = {},
-            onSave = { _, _, _, _, _ -> }
+            onSave = { _, _, _, _, _ -> },
+            onRegisterLiquid = {}
         )
     }
 }

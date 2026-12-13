@@ -7,9 +7,19 @@
 /.idea/workspace.xml
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
+/.idea/appInsightsSettings.xml
 .DS_Store
 /build
 /captures
 .externalNativeBuild
 .cxx
 local.properties
+
+# Dependencias y archivos locales de las pruebas de Firestore
+node_modules/
+/.npm/
+/.cache/
+/.firebase/
+/firebase-export-*/
+/*-debug.log*
+/firebase-debug.*.log

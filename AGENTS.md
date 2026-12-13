@@ -6,6 +6,12 @@ DiaLink es un proyecto universitario de 6 ECTS realizado por Javier y Miguel. La
 
 La memoria ya incluye introducción, estudio previo (planificación, Gantt, presupuesto y riesgos), análisis (IRQ, FRQ, NFR, casos de uso y trazabilidad) y diseño (Moqups y competencia). La fase actual es la implementación. Priorizar el MVP y evitar sobreingeniería. No inventar requisitos clínicos ni identificadores de requisitos; consultar la documentación si está disponible y señalar discrepancias.
 
+`MEMORIA_APP_GSTI.pdf` (Descargas) es la memoria preliminar anterior a la implementación. Usarla como referencia funcional y clínica, incluidos el análisis, los requisitos, el proceso BPMN y los prototipos de Moqups. La memoria final acompañará a la aplicación en enero y reflejará lo desarrollado. Si hay contradicciones, prevalecen los criterios de la profesora y las decisiones vigentes acordadas por Javier y Miguel. Señalar las discrepancias que requieran su aprobación antes de cambiar el comportamiento.
+
+`G2.pdf` (Descargas) recoge el último prototipo de Moqups antes de la implementación. Ambos PDF son referencias conceptuales sujetas a estas instrucciones. Conservar la identidad de DiaLink, Material 3 y la accesibilidad. No copiar los colores, logotipos, credenciales, selector de rol ni valores clínicos de los prototipos antiguos.
+
+DiaLink es una única aplicación Android con identidad visual propia y los tres perfiles indicados abajo. Bonita BPM sirve de referencia del proceso asistencial. No se presupone integración técnica con Bonita ni existe integración real con los sistemas del SAS. Usar exclusivamente datos ficticios.
+
 ## 2. Tecnología y estructura existente
 
 - Kotlin, Jetpack Compose, Material 3, Android Studio, Navigation Compose, ViewModel y Firebase Authentication / Cloud Firestore.
@@ -72,6 +78,8 @@ Modelo Firestore propuesto, pendiente de verificar/aprobar:
 - `users/{uid}`: identidad de acceso, `role`, `active` y referencia a paciente si corresponde. El acceso requiere `active` igual al booleano `true`.
 - `patients/{patientId}`: identidad clínica, UID vinculado, identificadores del equipo asistencial y estado de activación.
 - `activations/{activationId}`: referencia al paciente, verificador protegido del código, expiración y estado de consumo. Solo accesible desde backend de confianza.
+
+La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surname`, `email`, `birthDate`, `phone`, `nephrologistId`, `nurseId`, `accountActivated` y `createdAt`. Conservar estos nombres al trabajar con las fichas. El campo `patientUid` de los registros es distinto de `uid` de la ficha.
 
 Reglas de seguridad obligatorias:
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.

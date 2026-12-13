@@ -1,6 +1,8 @@
 package com.example.dialinkapp
 
 import androidx.arch.core.executor.ArchTaskExecutor
+import com.example.dialinkapp.data.DailyRecordOption
+import com.example.dialinkapp.screens.patient.RecordListState
 import androidx.arch.core.executor.TaskExecutor
 import com.example.dialinkapp.screens.patient.DailyRecordData
 import com.example.dialinkapp.screens.patient.ExchangeData
@@ -45,8 +47,11 @@ class PatientRecordSaveTest {
 
         model.save("72,5", "120", "80", OrificeStatus.MEDIUM, "  ")
 
-        assertEquals(SaveState.Saved, model.saveState.value)
-        assertEquals(listOf(DailyRecordData(72.5, 120, 80, OrificeStatus.MEDIUM, null)), saved)
+        assertTrue(model.saveState.value is SaveState.Saved)
+        val record = saved.single()
+        assertEquals(DailyRecordData(72.5, 120, 80, OrificeStatus.MEDIUM, null,
+            record.id, record.recordedAtMillis), record)
+        assertEquals(SaveState.Saved(record.id), model.saveState.value)
     }
 
     @Test
@@ -74,17 +79,19 @@ class PatientRecordSaveTest {
         assertEquals(SaveState.Saving, model.saveState.value)
 
         pending.complete(Unit)
-        assertEquals(SaveState.Saved, model.saveState.value)
+        assertTrue(model.saveState.value is SaveState.Saved)
         model.save("72", "120", "80", OrificeStatus.GOOD, "")
         assertEquals(1, calls)
     }
 
     @Test
     fun failedSaveShowsErrorAndRetryCanSucceed() {
+        val attempts = mutableListOf<DailyRecordData>()
         var fail = true
         var calls = 0
         val model = RecordVitalSignsViewModel(testScope) {
             calls++
+            attempts += it
             if (fail) error("sin conexión")
         }
 
@@ -93,41 +100,94 @@ class PatientRecordSaveTest {
 
         fail = false
         model.save("72", "120", "80", OrificeStatus.BAD, "")
-        assertEquals(SaveState.Saved, model.saveState.value)
+        assertTrue(model.saveState.value is SaveState.Saved)
         assertEquals(2, calls)
+        assertEquals(attempts.first(), attempts.last())
     }
 
     @Test
     fun editingAfterSavingAllowsANewRecord() {
-        var calls = 0
-        val model = RecordVitalSignsViewModel(testScope) { calls++ }
+        val ids = mutableListOf<String>()
+        val model = RecordVitalSignsViewModel(testScope) { ids += it.id }
 
         model.save("72", "120", "80", OrificeStatus.GOOD, "")
         model.onFormEdited()
         assertEquals(SaveState.Idle, model.saveState.value)
         model.save("73", "120", "80", OrificeStatus.GOOD, "")
-        assertEquals(2, calls)
+        assertEquals(2, ids.size)
+        assertEquals(2, ids.distinct().size)
     }
+
+    private val options = listOf(DailyRecordOption("first", 1L), DailyRecordOption("second", 2L))
 
     @Test
     fun validExchangeIsSavedAndInvalidIsNot() {
         val saved = mutableListOf<ExchangeData>()
-        val model = RecordLiquidViewModel(testScope) { saved += it }
+        val model = RecordLiquidViewModel(testScope, { options }) { saved += it }
 
-        model.save(null, "2000", LiquidAppearance.CLEAR)
+        model.save(null, "2000", LiquidAppearance.CLEAR, "first", 1L, 2L)
         assertTrue(saved.isEmpty())
 
-        model.save(2, "2000,5", LiquidAppearance.CLOUDY)
-        assertEquals(SaveState.Saved, model.saveState.value)
-        assertEquals(listOf(ExchangeData(2, 2000.5, LiquidAppearance.CLOUDY)), saved)
+        model.save(2, "2000,5", LiquidAppearance.CLOUDY, "second", 1L, 2L)
+        assertTrue(model.saveState.value is SaveState.Saved)
+        val id = saved.single().id
+        assertEquals(ExchangeData(2, 2000.5, LiquidAppearance.CLOUDY, "second", 1L, 2L, id), saved.single())
     }
 
     @Test
     fun failedExchangeShowsError() {
-        val model = RecordLiquidViewModel(testScope) { error("sin conexión") }
+        val model = RecordLiquidViewModel(testScope, { options }) { error("sin conexión") }
 
-        model.save(1, "1800", LiquidAppearance.HEMATIC)
+        model.save(1, "1800", LiquidAppearance.HEMATIC, "first", 1L, 2L)
 
         assertTrue(model.saveState.value is SaveState.Error)
+    }
+
+    @Test
+    fun exchangeRequiresSelectableRecordAndOrderedTimes() {
+        var calls = 0
+        val model = RecordLiquidViewModel(testScope, { options }) { calls++ }
+        model.save(1, "1", LiquidAppearance.CLEAR, "unknown", 1L, 2L)
+        assertTrue(model.errors.value?.dailyRecord != null)
+        model.save(1, "1", LiquidAppearance.CLEAR, "first", null, 2L)
+        assertTrue(model.errors.value?.interval != null)
+        model.save(1, "1", LiquidAppearance.CLEAR, "first", 3L, 2L)
+        assertTrue(model.errors.value?.interval != null)
+        model.save(4, "1", LiquidAppearance.CLEAR, "first", 1L, 2L)
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun retryLoadingDistinguishesErrorFromEmptyList() {
+        var attempts = 0
+        val model = RecordLiquidViewModel(testScope, {
+            if (++attempts == 1) error("sin conexión")
+            emptyList()
+        }) { error("sin registro") }
+        assertEquals(RecordListState.Error, model.records.value)
+        model.reload()
+        assertEquals(RecordListState.Loaded(emptyList()), model.records.value)
+    }
+
+    @Test
+    fun exchangeRetryReusesIdUntilConfirmed() {
+        val attempts = mutableListOf<ExchangeData>()
+        val confirmation = CompletableDeferred<Unit>()
+        val model = RecordLiquidViewModel(testScope, { options }) {
+            attempts += it
+            if (attempts.size == 1) error("respuesta perdida")
+            confirmation.await()
+        }
+        fun submit() = model.save(1, "10", LiquidAppearance.CLEAR, "first", 1L, 2L)
+        submit()
+        assertTrue(model.saveState.value is SaveState.Error)
+        submit()
+        submit()
+        assertEquals(SaveState.Saving, model.saveState.value)
+        confirmation.complete(Unit)
+        submit()
+        assertEquals(2, attempts.size)
+        assertEquals(attempts.first(), attempts.last())
+        assertEquals(SaveState.Saved(attempts.first().id), model.saveState.value)
     }
 }

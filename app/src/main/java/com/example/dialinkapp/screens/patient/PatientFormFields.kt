@@ -168,7 +168,7 @@ fun SaveRecordButton(saveState: SaveState, onClick: () -> Unit) {
     val isSaving = saveState == SaveState.Saving
     Button(
         onClick = onClick,
-        enabled = !isSaving && saveState != SaveState.Saved,
+        enabled = saveState == SaveState.Idle,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = Dimensions.buttonHeight),
@@ -203,7 +203,13 @@ fun SaveRecordButton(saveState: SaveState, onClick: () -> Unit) {
 @Composable
 fun SaveStatusMessage(saveState: SaveState, onRetry: () -> Unit) {
     when (saveState) {
-        SaveState.Saved -> StatusMessage(
+        SaveState.Saving -> StatusMessage(
+            iconRes = R.drawable.ic_warning,
+            text = "Pendiente de confirmación del servidor. Si pierdes la conexión, espera sin repetir el envío.",
+            container = StatusColors.pendingContainer,
+            content = StatusColors.onPendingContainer
+        )
+        is SaveState.Saved -> StatusMessage(
             iconRes = R.drawable.ic_check_circle,
             // Guardado no implica normalidad clínica: queda pendiente de revisión
             text = "Registro guardado. Queda pendiente de revisión por enfermería.",

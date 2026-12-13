@@ -1,0 +1,13 @@
+{
+  "name": "dialink-firestore-tests",
+  "private": true,
+  "scripts": {
+    "test:android": "powershell.exe -NoProfile -File tests/run-android-local.ps1",
+    "test": "firebase emulators:exec --only firestore --project demo-dialink \"node --test --test-reporter=spec tests/firestore.rules.test.mjs\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "firebase": "13.5.0",
+    "firebase-tools": "15.39.0"
+  }
+}
