@@ -22,6 +22,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,10 +32,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import com.example.dialinkapp.R
 import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.Exchange
+import com.example.dialinkapp.data.IncidentSource
 import com.example.dialinkapp.data.NurseReview
 import com.example.dialinkapp.ui.theme.Dimensions
 import com.example.dialinkapp.ui.theme.StatusColors
@@ -42,7 +45,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private fun dateTime(millis: Long): String =
+internal fun dateTime(millis: Long): String =
     SimpleDateFormat("dd/MM/yyyy · HH:mm", Locale.forLanguageTag("es-ES")).format(Date(millis))
 
 private fun decimal(value: Double): String =
@@ -58,7 +61,8 @@ internal fun NurseRecords(
     onReview: (String?) -> Unit,
     onNotes: (String) -> Unit,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onRefer: (String?) -> Unit
 ) {
     val list = rememberLazyListState()
     val record = state?.selected
@@ -119,6 +123,7 @@ internal fun NurseRecords(
                         Text(record.notes?.takeIf { it.isNotBlank() } ?: "Sin observaciones.")
                         ReviewDetails(record.status, record.review, "Validar constantes",
                             enabled = !state.loading && !state.error) { onReview(null) }
+                        ReferralAction(state, IncidentSource(record, null), onRefer)
                     }
                 }
             }
@@ -152,7 +157,9 @@ internal fun NurseRecords(
             }
             state.exchanges.isEmpty() -> item { EmptyRecords("Este registro no tiene intercambios.") }
             else -> items(state.exchanges, key = { "exchange-${it.id}" }) { exchange ->
-                ExchangeCard(exchange) { onReview(exchange.id) }
+                ExchangeCard(exchange, onReview = { onReview(exchange.id) }) {
+                    ReferralAction(state, IncidentSource(record, exchange), onRefer)
+                }
             }
         }
     }
@@ -183,7 +190,7 @@ private fun RecordValues(record: DailyRecord, pendingCount: Int? = null) {
 }
 
 @Composable
-private fun ExchangeCard(exchange: Exchange, onReview: () -> Unit) {
+private fun ExchangeCard(exchange: Exchange, onReview: () -> Unit, referral: @Composable () -> Unit) {
     val appearance = when (exchange.appearance) {
         "CLEAR" -> "Claro"
         "CLOUDY" -> "Turbio"
@@ -202,8 +209,25 @@ private fun ExchangeCard(exchange: Exchange, onReview: () -> Unit) {
             Text("Volumen drenado: ${decimal(exchange.drainedVolumeMl)} ml")
             Text("Aspecto: $appearance")
             ReviewDetails(exchange.status, exchange.review, "Validar intercambio", onReview = onReview)
+            referral()
         }
     }
+}
+
+@Composable
+private fun ReferralAction(state: ClinicalState, source: IncidentSource, onRefer: (String?) -> Unit) {
+    if (source.incidentId in state.referredIds) {
+        IncidentStatus()
+        return
+    }
+    val label = source.exchange?.let { "Derivar la toma ${it.exchangeNumber}" } ?: "Derivar las constantes"
+    OutlinedButton(
+        onClick = { onRefer(source.exchange?.id) },
+        enabled = !state.loading && !state.error,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)
+            .semantics { onClick(label = label, action = null) }
+    ) { Text("Derivar al nefrólogo") }
 }
 
 @Composable

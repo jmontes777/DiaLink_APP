@@ -5,10 +5,15 @@ import androidx.arch.core.executor.TaskExecutor
 import com.example.dialinkapp.data.AssignedPatient
 import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.Exchange
+import com.example.dialinkapp.data.Incident
+import com.example.dialinkapp.data.IncidentSource
 import com.example.dialinkapp.data.NurseReview
+import com.example.dialinkapp.data.ReferralTarget
 import com.example.dialinkapp.data.ReviewResult
+import com.example.dialinkapp.data.validIncidentReason
 import com.example.dialinkapp.screens.nurse.NurseState
 import com.example.dialinkapp.screens.nurse.NurseViewModel
+import com.example.dialinkapp.screens.nurse.ReferralStep
 import com.example.dialinkapp.screens.nurse.ReviewStep
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +34,9 @@ class NurseViewModelTest {
         AssignedPatient("c", "3", "Ana", "Álvarez"),
         AssignedPatient("d", "4", "José", "Benítez")
     )
+
+    private val daily = DailyRecord("r", "a", "1", 0, 0, 65.5, 120, 80, "GOOD", "PENDING", null)
+    private val exchange = Exchange("r", "a", "1", "r", 0, 0, 1, 1, 500.0, "CLEAR")
 
     @Before
     fun executeLiveDataSynchronously() {
@@ -174,6 +182,129 @@ class NurseViewModelTest {
         model.clearSession()
         server.complete(ReviewResult(NurseReview("nurse", 100, "Ejemplo"), true))
         assertNull(model.clinical.value)
+    }
+
+    @Test
+    fun referralRequiresVisibleReasonAndOnlySavesOnceAfterConfirmation() {
+        val response = CompletableDeferred<Boolean>()
+        val target = CompletableDeferred<ReferralTarget>()
+        var sends = 0
+        val model = NurseViewModel(scope, { listOf(daily) }, { listOf(exchange) },
+            readTarget = { target.await() },
+            sendIncident = { source, doctor, reason ->
+                assertEquals("EXCHANGE_r", source.incidentId)
+                assertEquals("doctor", doctor)
+                assertEquals("Consulta", reason)
+                sends++
+                response.await()
+            }) { "Marta" to patients }
+        fun state() = model.clinical.value!!
+        model.loadPatients("nurse")
+        model.loadRecords("a")
+        model.selectRecord("r")
+        model.openReferral("foreign")
+        assertNull(state().referral)
+        model.openReferral("r")
+        assertEquals(ReferralStep.LOADING, state().referral?.step)
+        model.confirmReferral()
+        target.complete(ReferralTarget("doctor", false))
+        for (invalid in listOf("", " \t\n", "\u00a0\u200b", "x".repeat(1001))) {
+            model.editReason(invalid)
+            model.confirmReferral()
+        }
+        assertTrue(validIncidentReason("á".repeat(1000)))
+        model.editReason("Consulta")
+        assertEquals(0, sends)
+        model.confirmReferral()
+        model.confirmReferral()
+        model.dismissReferral()
+        assertEquals(1, sends)
+        assertEquals(ReferralStep.SAVING, state().referral?.step)
+        response.complete(true)
+        assertEquals(ReferralStep.SENT, state().referral?.step)
+        assertEquals(daily, state().selected)
+        assertEquals(listOf(exchange), state().exchanges)
+        model.dismissReferral()
+        model.openReferral("r")
+        assertNull(state().referral)
+        model.openReferral(null)
+        assertEquals("DAILY_RECORD_r", state().referral?.source?.incidentId)
+    }
+
+    @Test
+    fun failedReferralKeepsReasonAndRefreshesTheRecipientBeforeRetry() {
+        var reads = 0
+        var sends = 0
+        val validated = daily.copy(status = "VALIDATED", review = NurseReview("nurse", 1, "Original"))
+        val model = NurseViewModel(scope, { listOf(validated) }, { emptyList() },
+            readTarget = { ReferralTarget("doctor${++reads}", false) },
+            sendIncident = { source, doctor, reason ->
+                assertEquals(IncidentSource(validated, null), source)
+                assertEquals("Consulta", reason)
+                assertEquals("doctor${++sends}", doctor)
+                if (sends == 1) error("sin conexión")
+                false
+            }) { "Marta" to patients }
+        fun draft() = model.clinical.value!!.referral!!
+        model.loadPatients("nurse")
+        model.loadRecords("a")
+        model.selectRecord("r")
+        model.openReferral(null)
+        model.editReason("Consulta")
+        model.confirmReferral()
+        assertEquals(ReferralStep.ERROR, draft().step)
+        assertEquals("Consulta", draft().reason)
+        model.confirmReferral()
+        assertEquals("doctor2", draft().nephrologistId)
+        assertEquals("Consulta", draft().reason)
+        assertEquals(1, sends)
+        model.confirmReferral()
+        assertEquals(ReferralStep.ALREADY_SENT, draft().step)
+        assertEquals(validated, model.clinical.value?.selected)
+    }
+
+    @Test
+    fun missingRecipientAndExistingIncidentPreventSubmission() {
+        var existing = false
+        val model = NurseViewModel(scope, { listOf(daily) }, { emptyList() },
+            readTarget = { ReferralTarget(null, existing) },
+            sendIncident = { _, _, _ -> throw AssertionError("Envío inesperado") }) { "Marta" to patients }
+        model.loadPatients("nurse")
+        model.loadRecords("a")
+        model.selectRecord("r")
+        model.openReferral(null)
+        model.editReason("Ejemplo")
+        existing = true
+        model.confirmReferral()
+        assertEquals(ReferralStep.ALREADY_SENT, model.clinical.value?.referral?.step)
+        model.confirmReferral()
+        model.clearSession()
+        assertNull(model.clinical.value)
+    }
+
+    @Test
+    fun incidentListClearsOnErrorAndCannotReturnAfterLogout() {
+        val pending = CompletableDeferred<List<Incident>>()
+        val entry = Incident("DAILY_RECORD_r", patients.first(), "DAILY_RECORD", "r", "r", "nurse", 1, "Ejemplo", "OPEN")
+        var reads = 0
+        val model = NurseViewModel(scope, readIncidents = {
+            when (++reads) {
+                1 -> listOf(entry)
+                2 -> error("sin conexión")
+                else -> pending.await()
+            }
+        })
+        model.loadIncidents()
+        assertEquals(listOf(entry), model.incidents.value?.incidents)
+        model.loadIncidents()
+        assertTrue(model.incidents.value!!.error && model.incidents.value!!.incidents.isEmpty())
+        model.loadIncidents()
+        model.loadIncidents()
+        assertEquals(3, reads)
+        assertTrue(model.incidents.value!!.loading)
+        model.clearSession()
+        pending.complete(listOf(entry))
+        assertTrue(model.incidents.value!!.incidents.isEmpty())
     }
 
     @Test

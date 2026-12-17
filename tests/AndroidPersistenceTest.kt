@@ -12,6 +12,7 @@ import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -19,6 +20,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -30,6 +33,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.dialinkapp.data.IncidentSource
 import com.example.dialinkapp.navigation.AppNavigation
 import com.example.dialinkapp.repository.FirestoreRepo
 import com.example.dialinkapp.ui.theme.AppTheme
@@ -281,11 +285,139 @@ class AndroidPersistenceTest {
     }
 
     // La captura del dispositivo incluye el diálogo de confirmación, que tiene su propia ventana.
-    private fun captureReview(name: String) {
+    private fun captureDevice(name: String, folder: String) {
         compose.waitForIdle()
         val image = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
-        File(compose.activity.getExternalFilesDir("review"), "$name.png").outputStream().use {
+        File(compose.activity.getExternalFilesDir(folder), "$name.png").outputStream().use {
             check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    private fun captureReview(name: String) = captureDevice(name, "review")
+
+    @Test
+    fun incidentJourney() = withLocalFirebase { auth, db ->
+        compose.setContent { AppTheme { AppNavigation() } }
+        val args = InstrumentationRegistry.getArguments()
+        val repo = FirestoreRepo()
+        val reason = "Solicito valoración de las constantes registradas."
+        val takeReason = "Solicito revisar los datos de esta toma."
+        val action = "Derivar al nefrólogo"
+        val confirm = "Confirmar derivación"
+        val success = "Incidencia guardada para el nefrólogo asignado."
+        fun shot(name: String) = captureDevice(name, "incidents")
+        fun login(key: String) {
+            waitFor("Iniciar sesión")
+            val fields = compose.onAllNodes(hasSetTextAction())
+            fields[0].performTextReplacement(checkNotNull(args.getString(key)))
+            fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+            click("Entrar")
+        }
+        fun logout() {
+            compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+            waitFor("Iniciar sesión")
+            check(auth.currentUser == null)
+            compose.onNodeWithText(reason).assertDoesNotExist()
+            compose.onNodeWithText(takeReason).assertDoesNotExist()
+        }
+        fun find(text: String) = compose.onNode(hasScrollToIndexAction())
+            .performScrollToNode(hasText(text)).let { compose.onNodeWithText(text).assertIsDisplayed() }
+
+        login("teamEmail")
+        waitFor("¡Hola, Marta!")
+        shot("01-panel")
+        click("Incidencias")
+        waitFor("No hay incidencias")
+        compose.onNodeWithText("Pacientes").performClick()
+        waitFor("3 pacientes")
+        compose.onNodeWithText("Molina Pérez, Carmen").performClick()
+        click("Ver registros clínicos")
+        waitFor("Peso: 63,5 kg")
+        compose.onNodeWithText("Peso: 63,5 kg").performClick()
+        waitFor("Constantes validadas")
+        val actions = compose.onAllNodesWithText(action)
+        compose.waitUntil(30_000) {
+            runCatching { actions.onFirst().assertIsEnabled() }.isSuccess
+        }
+        shot("02-constantes")
+        actions.onFirst().performScrollTo().performClick()
+        waitFor(confirm)
+        compose.onNodeWithText(confirm).assertIsNotEnabled()
+        click("Cancelar")
+        actions.onFirst().performScrollTo().performClick()
+        waitFor(confirm)
+        compose.onNode(hasSetTextAction()).performTextReplacement(reason)
+        shot("03-confirmar")
+        runBlocking { db.disableNetwork().await() }
+        click(confirm)
+        waitFor("Reintentar")
+        compose.onNodeWithText(reason).assertExists()
+        compose.onNodeWithText(success).assertDoesNotExist()
+        shot("04-error")
+        runBlocking { db.enableNetwork().await() }
+        click("Reintentar")
+        waitFor(confirm)
+        compose.onNodeWithText(reason).assertExists()
+        click(confirm)
+        waitFor(success)
+        shot("05-guardada")
+        click("Aceptar")
+        find("Incidencia abierta")
+        find("Constantes validadas")
+        compose.onNodeWithContentDescription("Volver").performClick()
+        find("Peso: 62,5 kg").performClick()
+        waitFor("Toma 1")
+        find("Validar intercambio")
+        actions.onLast().performScrollTo().assertIsDisplayed()
+        shot("06-intercambio")
+        actions.onLast().performClick()
+        waitFor(confirm)
+        compose.onNodeWithText("Toma 1 ·", substring = true).assertExists()
+        compose.onNode(hasSetTextAction()).performTextReplacement(takeReason)
+        click(confirm)
+        waitFor(success)
+        click("Aceptar")
+        find("Intercambio pendiente")
+        find("Incidencia abierta")
+        runBlocking {
+            val file = repo.loadAssignedPatients().single { it.id == "DL-003" }
+            val daily = repo.loadAssignedDailyRecords(file).first()
+            val source = IncidentSource(daily, null)
+            val target = repo.loadReferralTarget(source)
+            check(target.alreadySent)
+            check(!repo.createIncident(source, checkNotNull(target.nephrologistId), "Segundo intento"))
+            check(daily.status == "VALIDATED" && daily.notes == "Ejemplo 2")
+        }
+        compose.onNodeWithText("Inicio").performClick()
+        waitFor("¡Hola, Marta!")
+        click("Incidencias")
+        waitFor(takeReason)
+        find(reason)
+        shot("07-listado")
+        runBlocking { db.disableNetwork().await() }
+        compose.onNodeWithContentDescription("Actualizar incidencias").performClick()
+        waitFor("Reintentar")
+        compose.onNodeWithText(reason).assertDoesNotExist()
+        runBlocking { db.enableNetwork().await() }
+        compose.onNodeWithText("Reintentar").performClick()
+        waitFor(takeReason)
+        logout()
+        login("emptyEmail")
+        waitFor("¡Hola, Sara!")
+        click("Incidencias")
+        waitFor("No hay incidencias")
+        compose.onNodeWithText(reason).assertDoesNotExist()
+        compose.onNodeWithText(takeReason).assertDoesNotExist()
+        runBlocking { expectDenied { db.document("incidents/DAILY_RECORD_latest").get(Source.SERVER).await() } }
+        logout()
+        // El futuro panel de nefrología usará el mismo método con sus propias asignaciones.
+        runBlocking {
+            auth.signInWithEmailAndPassword(checkNotNull(args.getString("doctorEmail")),
+                checkNotNull(args.getString("password"))).await()
+            val incidents = repo.loadAssignedIncidents()
+            check(incidents.map { it.reason } == listOf(takeReason, reason))
+            check(incidents.all { it.patient.id == "DL-003" && it.status == "OPEN" })
+            auth.signOut()
         }
     }
 

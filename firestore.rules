@@ -95,6 +95,45 @@ service cloud.firestore {
         && after.nurseNotes is string && after.nurseNotes.size() <= 1000;
     }
 
+    // Las incidencias internas siguen al equipo actual, incluso si cambia tras el envío.
+    function assignedIncident(patientId) {
+      return request.auth != null && validId(patientId)
+        && assignedProfessional(get(/databases/$(database)/documents/patients/$(patientId)).data);
+    }
+
+    function activeNephrologist(uid) {
+      let profile = get(/databases/$(database)/documents/users/$(uid)).data;
+      return profile.role == 'NEPHROLOGIST' && profile.active == true;
+    }
+
+    function incidentExchange(d, patientUid) {
+      let exchange = get(/databases/$(database)/documents/exchanges/$(d.sourceId)).data;
+      return exchange.patientId == d.patientId && exchange.patientUid == patientUid
+        && exchange.dailyRecordId == d.dailyRecordId;
+    }
+
+    function incidentSource(d) {
+      let patient = get(/databases/$(database)/documents/patients/$(d.patientId)).data;
+      let daily = get(/databases/$(database)/documents/dailyRecords/$(d.dailyRecordId)).data;
+      return validId(patient.nephrologistId) && activeNephrologist(patient.nephrologistId)
+        && validId(patient.uid) && daily.patientId == d.patientId && daily.patientUid == patient.uid
+        && ((d.sourceType == 'DAILY_RECORD' && d.sourceId == d.dailyRecordId)
+          || (d.sourceType == 'EXCHANGE' && incidentExchange(d, patient.uid)));
+    }
+
+    function validIncident(id, d) {
+      let fields = ['patientId', 'sourceType', 'sourceId', 'dailyRecordId',
+                    'createdBy', 'createdAt', 'reason', 'status'];
+      return d.keys().hasAll(fields) && d.keys().hasOnly(fields)
+        && assignedIncident(d.patientId)
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'NURSE'
+        && d.createdBy == request.auth.uid && d.createdAt == request.time && d.status == 'OPEN'
+        && d.reason is string && d.reason.size() <= 1000
+        && d.reason.matches('(?s).*[^\\s\\p{Z}\\p{C}].*')
+        && validId(d.sourceId) && validId(d.dailyRecordId)
+        && id == d.sourceType + '_' + d.sourceId && incidentSource(d);
+    }
+
     // Regla ya publicada: cada usuario puede consultar su propio perfil
     match /users/{uid} {
       allow get: if request.auth != null
@@ -125,6 +164,12 @@ service cloud.firestore {
       allow update: if validReview() && validId(resource.data.dailyRecordId)
         && samePatient(resource.data);
       allow delete: if false;
+    }
+
+    match /incidents/{incidentId} {
+      allow get, list: if assignedIncident(resource.data.patientId);
+      allow create: if validIncident(incidentId, request.resource.data);
+      allow update, delete: if false;
     }
 
     // Denegar el acceso al resto de documentos

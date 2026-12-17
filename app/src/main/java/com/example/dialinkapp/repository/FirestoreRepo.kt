@@ -4,9 +4,13 @@ import com.example.dialinkapp.data.AssignedPatient
 import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.DailyRecordOption
 import com.example.dialinkapp.data.Exchange
+import com.example.dialinkapp.data.Incident
+import com.example.dialinkapp.data.IncidentSource
 import com.example.dialinkapp.data.MAX_NURSE_NOTES
 import com.example.dialinkapp.data.NurseReview
+import com.example.dialinkapp.data.ReferralTarget
 import com.example.dialinkapp.data.ReviewResult
+import com.example.dialinkapp.data.validIncidentReason
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.CollectionReference
@@ -14,6 +18,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
@@ -270,6 +275,83 @@ internal class FirestoreRepo {
         val saved = target.get(Source.SERVER).await()
         check(authenticatedUid() == nurse.uid && !saved.metadata.isFromCache && !saved.metadata.hasPendingWrites())
         return ReviewResult(checkNotNull(saved.review()), created)
+    }
+
+    // Siempre se limita la consulta a una ficha del equipo vigente.
+    private fun incidentsFor(patientId: String) = FirebaseFirestore.getInstance().collection("incidents")
+        .whereEqualTo("patientId", patientId)
+
+    suspend fun loadAssignedIncidents(): List<Incident> {
+        val professional = verifiedProfessional()
+        return loadAssignedPatients(professional).flatMap { patient ->
+            incidentsFor(patient.id).serverDocuments(professional.uid).map { document ->
+                Incident(
+                    id = document.id,
+                    patient = patient,
+                    sourceType = checkNotNull(document.getString("sourceType")),
+                    sourceId = checkNotNull(document.getString("sourceId")),
+                    dailyRecordId = checkNotNull(document.getString("dailyRecordId")),
+                    createdBy = checkNotNull(document.getString("createdBy")),
+                    createdAtMillis = document.timeMillis("createdAt"),
+                    reason = checkNotNull(document.getString("reason")),
+                    status = checkNotNull(document.getString("status"))
+                )
+            }
+        }.sortedByDescending { it.createdAtMillis }
+    }
+
+    // Como en saveOnce, el intervalo conserva el filtro de ficha incluso si el ID aún no existe.
+    private suspend fun incidentExists(source: IncidentSource, uid: String): Boolean =
+        incidentsFor(source.record.patientId).orderBy(FieldPath.documentId())
+            .startAt(source.incidentId).endAt(source.incidentId).serverDocuments(uid).isNotEmpty()
+
+    suspend fun loadReferralTarget(source: IncidentSource): ReferralTarget {
+        val nurse = verifiedProfessional()
+        check(nurse.assignmentField == "nurseId")
+        val file = FirebaseFirestore.getInstance().collection("patients").document(source.record.patientId)
+            .get(Source.SERVER).await()
+        check(!file.metadata.isFromCache && !file.metadata.hasPendingWrites() && authenticatedUid() == nurse.uid)
+        check(file.get("uid") == source.record.patientUid && file.get("nurseId") == nurse.uid)
+        val doctor = file.getString("nephrologistId")?.takeIf { it.isNotBlank() && '/' !in it }
+        return ReferralTarget(doctor, incidentExists(source, nurse.uid))
+    }
+
+    // Devuelve false si otra solicitud ya creó la incidencia. Nunca sustituye su motivo.
+    suspend fun createIncident(source: IncidentSource, expectedNephrologistId: String, reason: String): Boolean {
+        require(validIncidentReason(reason) && expectedNephrologistId.isNotBlank())
+        val nurse = verifiedProfessional()
+        check(nurse.assignmentField == "nurseId")
+        val db = FirebaseFirestore.getInstance()
+        val record = source.record
+        val file = db.collection("patients").document(record.patientId)
+        val incident = db.collection("incidents").document(source.incidentId)
+        try {
+            // Si la ficha cambia antes de confirmar, la transacción vuelve a comprobar al destinatario.
+            db.runTransaction { transaction ->
+                val patient = transaction.get(file)
+                check(authenticatedUid() == nurse.uid && patient.get("nurseId") == nurse.uid)
+                check(patient.get("uid") == record.patientUid && patient.get("nephrologistId") == expectedNephrologistId)
+                transaction.set(incident, mapOf(
+                    "patientId" to record.patientId,
+                    "sourceType" to source.type,
+                    "sourceId" to source.id,
+                    "dailyRecordId" to record.id,
+                    "createdBy" to nurse.uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "reason" to reason.trim(),
+                    "status" to "OPEN"
+                ))
+                Unit
+            }.await()
+            check(authenticatedUid() == nurse.uid)
+            return true
+        } catch (e: FirebaseFirestoreException) {
+            // Las reglas rechazan toda actualización, incluso con el mismo contenido.
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && incidentExists(source, nurse.uid)) {
+                return false
+            }
+            throw e
+        }
     }
 
     // La identidad procede siempre de la sesión de Firebase Auth, nunca del formulario.

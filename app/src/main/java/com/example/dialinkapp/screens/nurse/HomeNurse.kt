@@ -15,7 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -32,7 +31,10 @@ import com.example.dialinkapp.ui.theme.AppTheme
 import com.example.dialinkapp.ui.theme.Dimensions
 
 @Composable
-internal fun HomeNurse(state: NurseState, onPatients: () -> Unit, onRetry: () -> Unit, onReview: () -> Unit) {
+internal fun HomeNurse(
+    state: NurseState, onPatients: () -> Unit, onRetry: () -> Unit,
+    onIncidents: () -> Unit, onReview: () -> Unit
+) {
     val name = (state as? NurseState.Loaded)?.name
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -62,6 +64,14 @@ internal fun HomeNurse(state: NurseState, onPatients: () -> Unit, onRetry: () ->
                 Icon(painterResource(R.drawable.ic_edit_note), contentDescription = null)
                 Text("Revisar registros", modifier = Modifier.padding(start = Dimensions.spacingSmall))
             }
+            Button(
+                onClick = onIncidents,
+                modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight),
+                shape = MaterialTheme.shapes.medium
+            ) {
+                Icon(painterResource(R.drawable.ic_medical_services), contentDescription = null)
+                Text("Incidencias", modifier = Modifier.padding(start = Dimensions.spacingSmall))
+            }
         } else {
             PatientLoadStatus(state, onRetry)
         }
@@ -77,8 +87,6 @@ internal fun HomeNurse(state: NurseState, onPatients: () -> Unit, onRetry: () ->
                 color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(modifier = Modifier.padding(horizontal = Dimensions.cardPadding)) {
-                    PendingOption(R.drawable.ic_warning, "Incidencias")
-                    HorizontalDivider()
                     PendingOption(R.drawable.ic_chat_info, "Chat")
                 }
             }
@@ -150,7 +158,7 @@ private fun PendingOption(@DrawableRes icon: Int, label: String) {
 private fun HomeNursePreview() {
     AppTheme {
         NurseScaffold(onSignOut = {}) {
-            HomeNurse(NurseState.Loaded("Marta", emptyList()), {}, {}, {})
+            HomeNurse(NurseState.Loaded("Marta", emptyList()), {}, {}, {}, {})
         }
     }
 }

@@ -7,8 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.dialinkapp.data.AssignedPatient
 import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.Exchange
+import com.example.dialinkapp.data.Incident
+import com.example.dialinkapp.data.IncidentSource
 import com.example.dialinkapp.data.MAX_NURSE_NOTES
+import com.example.dialinkapp.data.ReferralTarget
 import com.example.dialinkapp.data.ReviewResult
+import com.example.dialinkapp.data.validIncidentReason
 import com.example.dialinkapp.repository.FirestoreRepo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +65,21 @@ internal data class ReviewDialogState(
     val step: ReviewStep = ReviewStep.EDITING
 )
 
+internal enum class ReferralStep { LOADING, EDITING, SAVING, ERROR, SENT, ALREADY_SENT }
+
+internal data class ReferralState(
+    val source: IncidentSource,
+    val step: ReferralStep = ReferralStep.LOADING,
+    val nephrologistId: String? = null,
+    val reason: String = ""
+)
+
+internal data class IncidentState(
+    val incidents: List<Incident> = emptyList(),
+    val loading: Boolean = false,
+    val error: Boolean = false
+)
+
 internal data class ClinicalState(
     val patient: AssignedPatient,
     val records: List<DailyRecord> = emptyList(),
@@ -69,7 +88,9 @@ internal data class ClinicalState(
     val loading: Boolean = false,
     val error: Boolean = false,
     val pendingExchanges: Map<String, Int>? = null,
-    val dialog: ReviewDialogState? = null
+    val dialog: ReviewDialogState? = null,
+    val referral: ReferralState? = null,
+    val referredIds: Set<String> = emptySet()
 ) {
     val visibleRecords: List<DailyRecord>
         get() = if (pendingExchanges == null) records else records.filter {
@@ -90,6 +111,9 @@ internal class NurseViewModel(
         FirestoreRepo()::loadAssignedExchanges,
     private val validate: suspend (DailyRecord, Exchange?, String) -> ReviewResult =
         FirestoreRepo()::validateRecord,
+    private val readTarget: suspend (IncidentSource) -> ReferralTarget = FirestoreRepo()::loadReferralTarget,
+    private val sendIncident: suspend (IncidentSource, String, String) -> Boolean = FirestoreRepo()::createIncident,
+    private val readIncidents: suspend () -> List<Incident> = FirestoreRepo()::loadAssignedIncidents,
     private val loadPanel: suspend (String) -> Pair<String?, List<AssignedPatient>> =
         FirestoreRepo()::loadNursePanel
 ) : ViewModel(scope) {
@@ -99,6 +123,9 @@ internal class NurseViewModel(
     private val _clinical = MutableLiveData<ClinicalState?>()
     val clinical: LiveData<ClinicalState?> = _clinical
     private var clinicalRequest: Job? = null
+    private val _incidents = MutableLiveData(IncidentState(loading = true))
+    val incidents: LiveData<IncidentState> = _incidents
+    private var incidentRequest: Job? = null
 
     fun loadPatients(uid: String) {
         if (request?.isActive == true) return
@@ -150,7 +177,7 @@ internal class NurseViewModel(
 
     fun selectRecord(id: String) {
         val current = _clinical.value ?: return
-        if (current.dialog != null) return
+        if (current.dialog != null || current.referral != null) return
         val record = current.visibleRecords.find { it.id == id } ?: return
         clinicalRequest?.cancel()
         val detail = current.copy(selected = record, exchanges = emptyList(), loading = false, error = false)
@@ -172,7 +199,7 @@ internal class NurseViewModel(
     fun openReview(exchangeId: String?) {
         val current = _clinical.value ?: return
         val record = current.selected ?: return
-        if (current.loading || current.error || current.dialog != null) return
+        if (current.loading || current.error || current.dialog != null || current.referral != null) return
         val exchange = if (exchangeId == null) null else current.exchanges.find {
             it.id == exchangeId && it.dailyRecordId == record.id
         } ?: return
@@ -225,9 +252,103 @@ internal class NurseViewModel(
         }
     }
 
+    fun openReferral(exchangeId: String?) {
+        val current = _clinical.value ?: return
+        val record = current.selected ?: return
+        if (current.loading || current.error || current.dialog != null || current.referral != null) return
+        val exchange = if (exchangeId == null) null else current.exchanges.find {
+            it.id == exchangeId && it.dailyRecordId == record.id &&
+                it.patientId == record.patientId && it.patientUid == record.patientUid
+        } ?: return
+        val source = IncidentSource(record, exchange)
+        if (source.incidentId !in current.referredIds) loadTarget(current, ReferralState(source))
+    }
+
+    private fun loadTarget(current: ClinicalState, draft: ReferralState) {
+        _clinical.value = current.copy(referral = draft.copy(step = ReferralStep.LOADING))
+        clinicalRequest = viewModelScope.launch {
+            try {
+                val target = readTarget(draft.source)
+                ensureActive()
+                val step = if (target.alreadySent) ReferralStep.ALREADY_SENT else ReferralStep.EDITING
+                _clinical.value = current.copy(referral = draft.copy(step = step, nephrologistId = target.nephrologistId))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ensureActive()
+                _clinical.value = current.copy(referral = draft.copy(step = ReferralStep.ERROR))
+            }
+        }
+    }
+
+    fun editReason(reason: String) {
+        val current = _clinical.value ?: return
+        val draft = current.referral ?: return
+        if (draft.step == ReferralStep.EDITING) _clinical.value = current.copy(referral = draft.copy(reason = reason))
+    }
+
+    fun confirmReferral() {
+        val current = _clinical.value ?: return
+        val draft = current.referral ?: return
+        // Al reintentar se muestra de nuevo el destinatario, por si se reasignó la ficha.
+        if (draft.step == ReferralStep.ERROR || (draft.step == ReferralStep.EDITING && draft.nephrologistId == null)) {
+            return loadTarget(current, draft)
+        }
+        if (draft.step != ReferralStep.EDITING || !validIncidentReason(draft.reason)) return
+        val doctor = draft.nephrologistId ?: return
+        _clinical.value = current.copy(referral = draft.copy(step = ReferralStep.SAVING))
+        clinicalRequest = viewModelScope.launch {
+            try {
+                val sent = sendIncident(draft.source, doctor, draft.reason)
+                ensureActive()
+                val step = if (sent) ReferralStep.SENT else ReferralStep.ALREADY_SENT
+                _clinical.value = current.copy(referral = draft.copy(step = step))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ensureActive()
+                _clinical.value = current.copy(referral = draft.copy(step = ReferralStep.ERROR))
+            }
+        }
+    }
+
+    fun dismissReferral() {
+        val current = _clinical.value ?: return
+        val draft = current.referral ?: return
+        if (draft.step == ReferralStep.SAVING) return
+        clinicalRequest?.cancel()
+        val sent = draft.step == ReferralStep.SENT || draft.step == ReferralStep.ALREADY_SENT
+        _clinical.value = current.copy(referral = null, referredIds =
+            if (sent) current.referredIds + draft.source.incidentId else current.referredIds)
+    }
+
+    fun loadIncidents() {
+        if (incidentRequest?.isActive == true) return
+        _incidents.value = IncidentState(loading = true)
+        incidentRequest = viewModelScope.launch {
+            try {
+                val items = readIncidents()
+                ensureActive()
+                _incidents.value = IncidentState(items)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ensureActive()
+                _incidents.value = IncidentState(error = true)
+            }
+        }
+    }
+
+    fun clearIncidents() {
+        incidentRequest?.cancel()
+        incidentRequest = null
+        _incidents.value = IncidentState(loading = true)
+    }
+
     fun backToRecords() {
         val current = _clinical.value ?: return
         if (current.dialog != null) return dismissReview()
+        if (current.referral != null) return dismissReferral()
         clinicalRequest?.cancel()
         _clinical.value = current.copy(selected = null, exchanges = emptyList(), loading = false, error = false)
     }
@@ -239,6 +360,7 @@ internal class NurseViewModel(
 
     fun clearSession() {
         clearRecords()
+        clearIncidents()
         request?.cancel()
         request = null
         _state.value = NurseState.Loading

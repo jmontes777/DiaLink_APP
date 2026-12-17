@@ -66,6 +66,7 @@ try {
       const uid = randomUUID();
       batch.set(doc(db, 'patients', id), {
         uid, name, surname, nurseId: teamNurse.uid, accountActivated,
+        ...(recordsOnly && id === 'DL-003' ? { nephrologistId: doctor.uid } : {}),
       });
       if (recordsOnly && id === 'DL-003') {
         const owner = { patientId: id, patientUid: uid };
@@ -105,7 +106,8 @@ try {
   });
 
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
-  for (const journey of recordsOnly ? ['recordsJourney', 'reviewJourney'] : ['patientJourney', 'nurseJourney']) {
+  const journeys = recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
+  for (const journey of journeys) {
     console.log(`Ejecutando ${journey} en demo-dialink`);
     const result = adb('shell', 'am', 'instrument', '-w', '-e', 'class',
       `com.example.dialinkapp.AndroidPersistenceTest#${journey}`, '-e', 'email', patient.email,
@@ -126,6 +128,8 @@ try {
   }
   if (recordsOnly) {
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/review', resolve('.cache'));
+    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/incidents', resolve('.cache'));
+    console.log('Derivaciones verificadas. Capturas locales en .cache/incidents.');
     console.log('Revisiones verificadas. Capturas locales en .cache/review.');
   } else {
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/nurse', resolve('.cache'));
@@ -138,6 +142,19 @@ try {
     if (recordsOnly) {
       const daily = await read('dailyRecords');
       const takes = await read('exchanges');
+      const incidents = await read('incidents');
+      assert.equal(incidents.length, 2);
+      for (const [type, source, dailyId, reason] of [
+        ['DAILY_RECORD', 'latest', 'latest', 'Solicito valoración de las constantes registradas.'],
+        ['EXCHANGE', 'take-1', 'second', 'Solicito revisar los datos de esta toma.'],
+      ]) {
+        const saved = incidents.find(item => item.id === type + '_' + source);
+        assert.ok(saved.get('createdAt') instanceof Timestamp);
+        assert.deepEqual(saved.data(), {
+          patientId: 'DL-003', sourceType: type, sourceId: source, dailyRecordId: dailyId,
+          createdBy: teamNurse.uid, createdAt: saved.get('createdAt'), status: 'OPEN', reason,
+        });
+      }
       assert.equal(daily.length, 4);
       assert.equal(takes.length, 2);
       assert.equal(daily.find(d => d.id === 'latest').get('notes'), 'Ejemplo 2');

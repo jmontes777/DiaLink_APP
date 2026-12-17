@@ -19,12 +19,15 @@ import com.example.dialinkapp.screens.authentication.LoginPage
 import com.example.dialinkapp.screens.authentication.SignUpPage
 import com.example.dialinkapp.screens.doctor.HomeDoctor
 import com.example.dialinkapp.screens.nurse.HomeNurse
+import com.example.dialinkapp.screens.nurse.IncidentState
+import com.example.dialinkapp.screens.nurse.NurseIncidents
 import com.example.dialinkapp.screens.nurse.NursePatientDetail
 import com.example.dialinkapp.screens.nurse.NursePatientList
 import com.example.dialinkapp.screens.nurse.NurseRecords
 import com.example.dialinkapp.screens.nurse.NurseScaffold
 import com.example.dialinkapp.screens.nurse.NurseState
 import com.example.dialinkapp.screens.nurse.NurseViewModel
+import com.example.dialinkapp.screens.nurse.ReferralDialog
 import com.example.dialinkapp.screens.patient.ChatScreen
 import com.example.dialinkapp.screens.patient.GuideScreen
 import com.example.dialinkapp.screens.patient.HistoryScreen
@@ -39,6 +42,7 @@ private const val ACTIVATION = "SignUpPage"
 private const val HOME_NURSE = "HomeNurse"
 private const val NURSE_PATIENTS = "NursePatients"
 private const val NURSE_REVIEW = "NurseReview"
+private const val NURSE_INCIDENTS = "NurseIncidents"
 private const val NURSE_DETAIL = "NursePatientDetail"
 private const val NURSE_RECORDS = "NurseRecords"
 private const val HOME_DOCTOR = "HomeDoctor"
@@ -115,10 +119,30 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                     }
                     composable(HOME_NURSE) {
                         NurseScaffold(onSignOut = authViewModel::signOut, onPatients = openList) {
-                            HomeNurse(model.state.observeAsState(NurseState.Loading).value, openList, reload) {
+                            HomeNurse(
+                                model.state.observeAsState(NurseState.Loading).value, openList, reload,
+                                onIncidents = { navController.navigate(NURSE_INCIDENTS) { launchSingleTop = true } }
+                            ) {
                                 model.search("")
                                 navController.navigate(NURSE_REVIEW) { launchSingleTop = true }
                             }
+                        }
+                    }
+                    composable(NURSE_INCIDENTS) {
+                        DisposableEffect(session.uid) {
+                            model.loadIncidents()
+                            onDispose { model.clearIncidents() }
+                        }
+                        NurseScaffold(
+                            onSignOut = authViewModel::signOut,
+                            onBack = { navController.popBackStack() },
+                            onHome = { navController.popBackStack(HOME_NURSE, false) },
+                            onPatients = openList
+                        ) {
+                            NurseIncidents(
+                                model.incidents.observeAsState(IncidentState(loading = true)).value,
+                                model::loadIncidents
+                            )
                         }
                     }
                     for (route in listOf(NURSE_PATIENTS, NURSE_REVIEW)) {
@@ -186,6 +210,12 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                         }
                         val showingDetail = clinical?.selected != null
                         BackHandler(enabled = showingDetail) { model.backToRecords() }
+                        clinical?.referral?.let { referral ->
+                            ReferralDialog(
+                                referral, clinical.patient, model::editReason,
+                                model::confirmReferral, model::dismissReferral
+                            )
+                        }
                         NurseScaffold(
                             onSignOut = authViewModel::signOut,
                             onBack = {
@@ -198,6 +228,7 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                         ) {
                             NurseRecords(
                                 panel, clinical, model::selectRecord,
+                                onRefer = model::openReferral,
                                 onReview = model::openReview,
                                 onNotes = model::editNotes,
                                 onConfirm = model::confirmReview,

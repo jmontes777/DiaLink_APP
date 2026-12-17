@@ -563,3 +563,186 @@ test('Revisión · Constantes y tomas independientes, también al añadir otra t
   await updateDoc(doc(clients.nurse, second.path), review());
   assert.deepEqual((await getDocFromServer(daily)).data(), saved);
 });
+
+function incident(sourceType = 'DAILY_RECORD', sourceId = 'alice', dailyRecordId = 'alice') {
+  return {
+    patientId: fileId('alice'), sourceType, sourceId, dailyRecordId,
+    createdBy: 'nurse', createdAt: serverTimestamp(), reason: 'Solicito valoración.', status: 'OPEN',
+  };
+}
+
+const incidentId = data => data.sourceType + '_' + data.sourceId;
+const incidentRef = (uid, data) => doc(clients[uid], 'incidents', incidentId(data));
+const incidentList = uid => query(collection(clients[uid], 'incidents'), where('patientId', '==', fileId('alice')));
+const send = data => setDoc(incidentRef('nurse', data), data);
+
+async function newSource(type) {
+  const daily = await addDoc(collection(clients.alice, 'dailyRecords'), payload('dailyRecords', 'alice'));
+  if (type === 'DAILY_RECORD') return incident(type, daily.id, daily.id);
+  const take = await addDoc(collection(clients.alice, 'exchanges'),
+    { ...payload('exchanges', 'alice'), dailyRecordId: daily.id });
+  return incident(type, take.id, daily.id);
+}
+
+for (const type of ['DAILY_RECORD', 'EXCHANGE']) {
+  for (const validated of [false, true]) {
+    test(`Incidencias · ${type} · Derivar origen ${validated ? 'validado' : 'pendiente'} sin modificarlo`, async () => {
+      const data = await newSource(type);
+      const origin = doc(clients.nurse, type === 'DAILY_RECORD' ? 'dailyRecords' : 'exchanges', data.sourceId);
+      if (validated) await updateDoc(origin, review());
+      const original = (await getDocFromServer(origin)).data();
+      const daily = doc(clients.nurse, 'dailyRecords', data.dailyRecordId);
+      const before = (await getDocFromServer(daily)).data();
+      await send(data);
+      const saved = (await getDocFromServer(incidentRef('doctor', data))).data();
+      assert.ok(saved.createdAt instanceof Timestamp);
+      assert.deepEqual(saved, { ...data, createdAt: saved.createdAt });
+      assert.deepEqual((await getDocFromServer(origin)).data(), original);
+      assert.deepEqual((await getDocFromServer(daily)).data(), before);
+      if (!validated) {
+        await updateDoc(origin, review());
+        assert.deepEqual((await getDocFromServer(incidentRef('nurse', data))).data(), saved);
+      }
+    });
+  }
+
+  test(`Incidencias · ${type} · Prohibir crear a pacientes, otros profesionales y sin sesión`, async () => {
+    const data = await newSource(type);
+    for (const uid of ['alice', 'guest', 'nextNurse', 'doctor', 'nextDoctor', 'noProfile']) {
+      await denied(setDoc(incidentRef(uid, data), { ...data, createdBy: uid }));
+    }
+    for (const uid of ['inactiveNurse', 'invalidNurse', 'noProfile', 'noRole', 'wrongRole', 'doctor', 'alice']) {
+      await withAssignment('nurseId', uid, () =>
+        denied(setDoc(incidentRef(uid, data), { ...data, createdBy: uid })));
+    }
+  });
+
+  test(`Incidencias · ${type} · Denegar falsificación, campos extra, omisiones e ID alternativo`, async () => {
+    const data = await newSource(type);
+    const ref = incidentRef('nurse', data);
+    for (const change of [
+      { createdBy: 'doctor' }, { createdAt: start }, { status: 'CLOSED' }, { sourceType: 'OTHER' },
+      { nephrologistId: 'doctor' }, { extra: 'x' }, { patientId: fileId('bob') }, { patientId: 2 },
+      { dailyRecordId: 'absent' }, { dailyRecordId: 'alice' }, { dailyRecordId: 'alice/other/id' },
+    ]) await denied(setDoc(ref, { ...data, ...change }));
+    for (const key of Object.keys(data)) {
+      const partial = { ...data };
+      delete partial[key];
+      await denied(setDoc(ref, partial));
+    }
+    await denied(addDoc(collection(clients.nurse, 'incidents'), data));
+    await denied(send({ ...data, sourceType: 'INVALID' }));
+  });
+
+  test(`Incidencias · ${type} · Carrera entre dos clientes y reintentos sin sobrescribir`, async () => {
+    const data = await newSource(type);
+    const target = incidentRef('nurse', data);
+    const other = environment.authenticatedContext('nurse').firestore();
+    const results = await Promise.allSettled([target, doc(other, target.path)].map((item, index) =>
+      setDoc(item, { ...data, reason: 'Motivo ' + index })));
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+    assert.equal(results.find(r => r.status === 'rejected').reason.code, 'permission-denied');
+    const saved = (await getDocFromServer(target)).data();
+    assert.equal(saved.reason, 'Motivo ' + results.findIndex(r => r.status === 'fulfilled'));
+    await denied(send(data));
+    for (const reader of ['nurse', 'doctor', 'alice']) {
+      const ref = incidentRef(reader, data);
+      await denied(updateDoc(ref, { reason: 'Otro' }));
+      await denied(updateDoc(ref, { status: 'CLOSED' }));
+      await denied(deleteDoc(ref));
+    }
+    assert.deepEqual((await getDocFromServer(target)).data(), saved);
+  });
+}
+
+test('Incidencias · Motivo obligatorio, visible y de hasta 1000 caracteres', async () => {
+  const data = await newSource('DAILY_RECORD');
+  for (const reason of [null, 1, [], '', '  \n\t ', '\u00a0\u200b', 'a'.repeat(1001)]) {
+    await denied(send({ ...data, reason }));
+  }
+  await send({ ...data, reason: 'a'.repeat(1000) });
+});
+
+test('Incidencias · Rechazar referencias ajenas, inexistentes o inconsistentes', async () => {
+  for (const id of ['bob', 'absent', 'wrongFile', 'wrongUid']) {
+    await denied(send(incident('DAILY_RECORD', id, id)));
+    await denied(send(incident('EXCHANGE', 'bad-' + id, id)));
+  }
+  for (const id of ['bob', 'absent', 'bad-bob']) await denied(send(incident('EXCHANGE', id)));
+  for (const id of ['missing', 'disabled', 'bob']) {
+    await denied(send({ ...incident('DAILY_RECORD', id, id), patientId: fileId(id) }));
+  }
+  const take = await newSource('EXCHANGE');
+  await environment.withSecurityRulesDisabled(context =>
+    updateDoc(doc(context.firestore(), 'exchanges', take.sourceId), { patientUid: 'bob' }));
+  await denied(send(take));
+});
+
+test('Incidencias · Requerir un nefrólogo activo sin revelar su perfil', async () => {
+  const data = await newSource('DAILY_RECORD');
+  for (const uid of ['', 'noProfile', 'inactiveDoctor', 'nurse', 'wrongRole', 'a/b/c']) {
+    await withAssignment('nephrologistId', uid, () => denied(send(data)));
+  }
+  await denied(getDocFromServer(doc(clients.nurse, 'users', 'doctor')));
+  await send(data);
+});
+
+test('Incidencias · Consultar el ID antes y después de derivar sin abrir lecturas generales', async () => {
+  for (const type of ['DAILY_RECORD', 'EXCHANGE']) {
+    const data = await newSource(type);
+    const id = incidentId(data);
+    const lookup = uid => query(incidentList(uid), orderBy(documentId()), startAt(id), endAt(id));
+    assert.ok((await getDocsFromServer(lookup('nurse'))).empty);
+    await denied(getDocsFromServer(lookup('nextNurse')));
+    await send(data);
+    assert.deepEqual((await getDocsFromServer(lookup('nurse'))).docs.map(d => d.id), [id]);
+    await denied(getDocsFromServer(lookup('nextNurse')));
+  }
+});
+
+test('Incidencias · Mismo ID de origen en ambas colecciones y consulta acotada a la ficha', async () => {
+  for (const data of [incident(), incident('EXCHANGE')]) {
+    await send(data);
+    for (const uid of ['doctor', 'nurse']) {
+      const result = await getDocsFromServer(query(incidentList(uid), where(documentId(), '==', incidentId(data))));
+      assert.equal(result.size, 1);
+      assert.equal(result.docs[0].get('sourceType'), data.sourceType);
+      const all = collection(clients[uid], 'incidents');
+      await denied(getDocsFromServer(all));
+      await denied(getDocsFromServer(query(all, where('createdBy', '==', 'nurse'))));
+      await denied(getDocsFromServer(query(all, where('patientId', 'in', [fileId('alice'), fileId('bob')]))));
+    }
+    for (const uid of ['guest', 'alice', 'bob', 'nextNurse', 'nextDoctor', 'inactiveDoctor', 'noProfile']) {
+      await denied(getDocFromServer(incidentRef(uid, data)));
+      await denied(getDocsFromServer(incidentList(uid)));
+    }
+  }
+});
+
+for (const [field, previous, next, inactive] of [
+  ['nurseId', 'nurse', 'nextNurse', 'inactiveNurse'],
+  ['nephrologistId', 'doctor', 'nextDoctor', 'inactiveDoctor'],
+]) {
+  test(`Incidencias · ${field} · Cambiar asignación revoca acceso, incluido por ID`, async () => {
+    const data = await newSource('DAILY_RECORD');
+    await send(data);
+    for (const uid of [next, inactive]) {
+      await withAssignment(field, uid, async () => {
+        await denied(getDocFromServer(incidentRef(previous, data)));
+        await denied(getDocsFromServer(incidentList(previous)));
+        if (uid === inactive) {
+          await denied(getDocFromServer(incidentRef(uid, data)));
+          await denied(getDocsFromServer(incidentList(uid)));
+        } else {
+          assert.ok((await getDocFromServer(incidentRef(uid, data))).exists());
+          assert.ok((await getDocsFromServer(incidentList(uid))).docs.some(d => d.id === incidentId(data)));
+          if (field === 'nurseId') {
+            const another = await newSource('DAILY_RECORD');
+            await denied(send(another));
+            await setDoc(incidentRef(uid, another), { ...another, createdBy: uid });
+          }
+        }
+      });
+    }
+  });
+}

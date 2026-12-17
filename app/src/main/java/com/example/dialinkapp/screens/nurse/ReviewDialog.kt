@@ -57,7 +57,7 @@ internal fun ReviewDialog(
                 )
                 Text("$patient\n$date", style = MaterialTheme.typography.titleMedium)
                 if (done) {
-                    ReviewMessage(
+                    ClinicalMessage(
                         if (state.step == ReviewStep.SAVED) "Revisión guardada."
                         else "Este registro ya se había validado. Se conserva la revisión anterior."
                     )
@@ -76,7 +76,7 @@ internal fun ReviewDialog(
                         }
                     )
                     if (state.step == ReviewStep.ERROR) {
-                        ReviewMessage("No se pudo confirmar la revisión. Comprueba tu conexión o tus permisos.", error = true)
+                        ClinicalMessage("No se pudo confirmar la revisión. Comprueba tu conexión o tus permisos.", error = true)
                     }
                 }
                 Button(
@@ -107,7 +107,7 @@ internal fun ReviewDialog(
 }
 
 @Composable
-private fun ReviewMessage(message: String, error: Boolean = false) {
+internal fun ClinicalMessage(message: String, error: Boolean = false) {
     val color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     Row(
         modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
