@@ -1,0 +1,113 @@
+package com.example.dialinkapp
+
+import androidx.arch.core.executor.ArchTaskExecutor
+import androidx.arch.core.executor.TaskExecutor
+import com.example.dialinkapp.data.AssignedPatient
+import com.example.dialinkapp.screens.nurse.NurseState
+import com.example.dialinkapp.screens.nurse.NurseViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class NurseViewModelTest {
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
+    private val patients = listOf(
+        AssignedPatient("a", "1", "Óscar", "Núñez Díaz"),
+        AssignedPatient("b", "2", "María", "Álvarez"),
+        AssignedPatient("c", "3", "Ana", "Álvarez"),
+        AssignedPatient("d", "4", "José", "Benítez")
+    )
+
+    @Before
+    fun executeLiveDataSynchronously() {
+        ArchTaskExecutor.getInstance().setDelegate(object : TaskExecutor() {
+            override fun executeOnDiskIO(runnable: Runnable) = runnable.run()
+            override fun postToMainThread(runnable: Runnable) = runnable.run()
+            override fun isMainThread() = true
+        })
+    }
+
+    @After
+    fun resetLiveDataExecutor() {
+        scope.cancel()
+        ArchTaskExecutor.getInstance().setDelegate(null)
+    }
+
+    @Test
+    fun searchUsesOnlyTheSortedListAndKeepsTotal() {
+        var calls = 0
+        val model = NurseViewModel(scope) {
+            calls++
+            "Marta" to patients
+        }
+        fun loaded() = model.state.value as NurseState.Loaded
+
+        model.loadPatients("nurse")
+        assertEquals(listOf("c", "b", "d", "a"), loaded().matches.map { it.id })
+        model.search("ALVAREZ")
+        assertEquals(listOf("c", "b"), loaded().matches.map { it.id })
+        model.search("   diaz  OSCar ")
+        assertEquals(listOf(patients.first()), loaded().matches)
+        model.search("mar")
+        assertEquals(listOf(patients[1]), loaded().matches)
+        model.search("otra persona")
+        assertTrue(loaded().matches.isEmpty())
+        assertEquals(4, loaded().patients.size)
+        model.search(" ")
+        assertEquals(loaded().patients, loaded().matches)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun retryDistinguishesFailedRequestFromEmptyList() {
+        var calls = 0
+        val model = NurseViewModel(scope) {
+            if (++calls == 1) error("sin conexión")
+            null to emptyList()
+        }
+        model.loadPatients("nurse")
+        assertEquals(NurseState.Error, model.state.value)
+        model.loadPatients("nurse")
+        assertEquals(NurseState.Loaded(null, emptyList()), model.state.value)
+    }
+
+    @Test
+    fun clearSessionDropsNamesAndSearchBeforeAnotherLogin() {
+        val model = NurseViewModel(scope) { uid ->
+            if (uid == "first") "Marta" to patients else "Sara" to emptyList()
+        }
+        model.loadPatients("first")
+        model.search("Ana")
+        model.clearSession()
+        assertEquals(NurseState.Loading, model.state.value)
+        model.loadPatients("second")
+        assertEquals(NurseState.Loaded("Sara", emptyList()), model.state.value)
+    }
+
+    @Test
+    fun pendingLoadIsNotDuplicatedAndCannotReplaceNextSession() {
+        val pending = CompletableDeferred<Unit>()
+        var calls = 0
+        val model = NurseViewModel(scope) { uid ->
+            calls++
+            if (uid == "first") {
+                pending.await()
+                "Marta" to patients
+            } else "Sara" to emptyList()
+        }
+        model.loadPatients("first")
+        model.loadPatients("first")
+        assertEquals(1, calls)
+        assertEquals(NurseState.Loading, model.state.value)
+        model.clearSession()
+        model.loadPatients("second")
+        pending.complete(Unit)
+        assertEquals(NurseState.Loaded("Sara", emptyList()), model.state.value)
+    }
+}

@@ -3,6 +3,7 @@ package com.example.dialinkapp
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.example.dialinkapp.navigation.AppNavigation
@@ -31,6 +32,7 @@ class AppNavigationTest {
         compose.setContent { AppTheme { AppNavigation(model) } }
 
         compose.onNodeWithText("Panel de Paciente").assertExists()
+        compose.onNodeWithText("Mis pacientes").assertDoesNotExist()
         compose.onNodeWithText("Registrar constantes").performClick()
         compose.onNodeWithText("Registro de constantes").assertExists()
 
@@ -57,7 +59,11 @@ class AppNavigationTest {
 
         compose.onNodeWithText(title).assertExists()
         compose.onNodeWithText("Panel de Paciente").assertDoesNotExist()
-        compose.onNodeWithText("Cerrar sesión").performClick()
+        if (role == UserRole.NURSE) {
+            compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+        } else {
+            compose.onNodeWithText("Cerrar sesión").performClick()
+        }
         compose.onNodeWithText("Iniciar sesión").assertExists()
         compose.onNodeWithText(title).assertDoesNotExist()
     }

@@ -1,14 +1,33 @@
 package com.example.dialinkapp
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.dialinkapp.navigation.AppNavigation
 import com.example.dialinkapp.repository.FirestoreRepo
@@ -25,6 +44,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
 
 // Este archivo solo se compila en la copia temporal de tests/build-android-local.ps1.
 class AndroidPersistenceTest {
@@ -50,9 +70,7 @@ class AndroidPersistenceTest {
         }
     }
 
-    @Test
-    fun patientJourney() {
-        val args = InstrumentationRegistry.getArguments()
+    private fun withLocalFirebase(test: (FirebaseAuth, FirebaseFirestore) -> Unit) {
         val context = compose.activity.applicationContext
         val options = checkNotNull(FirebaseOptions.fromResource(context))
         check(options.projectId == "demo-dialink" && options.apiKey == "demo-dialink-only")
@@ -67,6 +85,18 @@ class AndroidPersistenceTest {
         check(db.firestoreSettings.host == "10.0.2.2:8080" && !db.firestoreSettings.isSslEnabled)
         auth.signOut()
         try {
+            test(auth, db)
+        } finally {
+            auth.signOut()
+            runBlocking { db.terminate().await() }
+            app.delete()
+        }
+    }
+
+    @Test
+    fun patientJourney() {
+        val args = InstrumentationRegistry.getArguments()
+        withLocalFirebase { auth, db ->
             compose.setContent { AppTheme { AppNavigation() } }
             waitFor("Iniciar sesión")
             val fields = compose.onAllNodes(hasSetTextAction())
@@ -163,10 +193,138 @@ class AndroidPersistenceTest {
                     auth.signOut()
                 }
             }
-        } finally {
-            auth.signOut()
-            runBlocking { db.terminate().await() }
-            app.delete()
         }
+    }
+
+    private fun capture(name: String) {
+        compose.waitForIdle()
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(compose.activity.getExternalFilesDir("nurse"), "$name.png").outputStream().use {
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun nurseJourney() = withLocalFirebase { auth, db ->
+        var scale by mutableFloatStateOf(1f)
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(scale)) {
+                AppTheme { AppNavigation() }
+            }
+        }
+        val args = InstrumentationRegistry.getArguments()
+        fun login(key: String) {
+            waitFor("Iniciar sesión")
+            val fields = compose.onAllNodes(hasSetTextAction())
+            fields[0].performTextReplacement(checkNotNull(args.getString(key)))
+            fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+            click("Entrar")
+        }
+        fun logout() {
+            compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+            waitFor("Iniciar sesión")
+            check(auth.currentUser == null)
+            compose.onNodeWithText("Ficha del paciente").assertDoesNotExist()
+            compose.onNodeWithText("Mis pacientes").assertDoesNotExist()
+        }
+        fun back() = compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        val first = "Álvarez Gil, Álvaro"
+        val second = "Molina Pérez, Carmen"
+        val third = "Vega Ríos, Lucía"
+        login("teamEmail")
+        waitFor("¡Hola, Marta!")
+        compose.onNodeWithText("3").assertIsDisplayed()
+        capture("panel")
+        click("Mis pacientes")
+        waitFor("3 pacientes")
+        compose.onNodeWithText("Pacientes").performClick()
+        val positions = listOf(first, second, third).map {
+            compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        }
+        check(positions == positions.sorted())
+        compose.onNodeWithText("Sin activar, Cuenta").assertDoesNotExist()
+        compose.onNodeWithText("Ficticio, Paciente").assertDoesNotExist()
+        runBlocking {
+            expectDenied { db.document("patients/patient001").get(Source.SERVER).await() }
+        }
+        capture("listado")
+        val search = compose.onNode(hasSetTextAction())
+        search.performTextReplacement("lucia")
+        compose.onNodeWithText(third).assertExists()
+        compose.onNodeWithText(first).assertDoesNotExist()
+        search.performTextReplacement("ficticio")
+        waitFor("No hay resultados")
+        compose.onNodeWithContentDescription("Borrar búsqueda").performClick()
+        waitFor("3 pacientes")
+        search.performTextReplacement("MOLINA")
+        search.performImeAction()
+        compose.onNodeWithText(second).performClick()
+        waitFor("Ficha del paciente")
+        for (text in listOf("Carmen", "Molina Pérez", "DL-003")) {
+            compose.onNodeWithText(text).assertIsDisplayed()
+        }
+        capture("ficha")
+        back()
+        waitFor("1 paciente")
+        compose.onNodeWithContentDescription("Borrar búsqueda").performClick()
+        back()
+        waitFor("Panel de Enfermería")
+        compose.onNodeWithText("Inicio").performClick()
+        compose.onNodeWithText("Pacientes").performClick()
+        waitFor("3 pacientes")
+
+        // El servidor deja de estar disponible aun habiendo datos en la caché local.
+        runBlocking { db.disableNetwork().await() }
+        compose.onNodeWithContentDescription("Actualizar pacientes").performClick()
+        waitFor("Reintentar")
+        compose.onNodeWithText(first).assertDoesNotExist()
+        runBlocking { db.enableNetwork().await() }
+        compose.onNodeWithText("Reintentar").performClick()
+        waitFor("3 pacientes")
+        compose.onNodeWithText("Inicio").performClick()
+        waitFor("Panel de Enfermería")
+
+        compose.runOnIdle { scale = 2f }
+        compose.onNodeWithContentDescription("Cerrar sesión")
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        capture("panel-200")
+        compose.onNodeWithText("Chat").performScrollTo().assertIsDisplayed()
+        click("Mis pacientes")
+        waitFor("3 pacientes")
+        capture("listado-200")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(third))
+        compose.onNodeWithText(third).assertHeightIsAtLeast(48.dp).performClick()
+        waitFor("Ficha del paciente")
+        capture("ficha-200")
+        compose.onNodeWithText("DL-001").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Volver").performClick()
+        waitFor("3 pacientes")
+        compose.runOnIdle { scale = 1f }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(first))
+        compose.onNodeWithText(first).performClick()
+        waitFor("Ficha del paciente")
+        logout()
+
+        login("emptyEmail")
+        waitFor("¡Hola, Sara!")
+        compose.onNodeWithText("0").assertExists()
+        compose.onNodeWithText("¡Hola, Marta!").assertDoesNotExist()
+        click("Mis pacientes")
+        waitFor("No tienes pacientes asignados.")
+        compose.onNodeWithText(first).assertDoesNotExist()
+        logout()
+        login("inactiveEmail")
+        waitFor("No se ha podido verificar")
+        check(auth.currentUser == null)
+        compose.onNodeWithText("Panel de Enfermería").assertDoesNotExist()
+        login("doctorEmail")
+        waitFor("Panel de Nefrología")
+        compose.onNodeWithText("Mis pacientes").assertDoesNotExist()
+        click("Cerrar sesión")
+        login("email")
+        waitFor("Panel de Paciente")
+        compose.onNodeWithText("Mis pacientes").assertDoesNotExist()
+        logout()
     }
 }

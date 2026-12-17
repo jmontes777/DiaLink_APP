@@ -119,7 +119,7 @@ internal class FirestoreRepo {
         collection.document(id).set(data + ("createdAt" to FieldValue.serverTimestamp())).await()
     }
 
-    private data class Professional(val uid: String, val assignmentField: String)
+    private data class Professional(val uid: String, val assignmentField: String, val name: String?)
 
     private suspend fun verifiedProfessional(): Professional {
         val uid = authenticatedUid()
@@ -130,7 +130,8 @@ internal class FirestoreRepo {
             "NEPHROLOGIST" -> "nephrologistId"
             else -> error("Se requiere un perfil profesional")
         }
-        return Professional(uid, field)
+        val name = (profile["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        return Professional(uid, field, name)
     }
 
     // Las reglas comprueban la asignación vigente en cada consulta, incluso tras una reasignación.
@@ -141,8 +142,19 @@ internal class FirestoreRepo {
         return result.documents
     }
 
-    suspend fun loadAssignedPatients(): List<AssignedPatient> {
+    suspend fun loadAssignedPatients(): List<AssignedPatient> =
+        loadAssignedPatients(verifiedProfessional())
+
+    // Reutiliza el perfil verificado para el saludo sin hacer otra lectura de users.
+    suspend fun loadNursePanel(uid: String): Pair<String?, List<AssignedPatient>> {
+        check(authenticatedUid() == uid)
         val professional = verifiedProfessional()
+        check(professional.uid == uid && professional.assignmentField == "nurseId")
+        val name = professional.name ?: FirebaseAuth.getInstance().currentUser?.displayName?.trim()
+        return name to loadAssignedPatients(professional)
+    }
+
+    private suspend fun loadAssignedPatients(professional: Professional): List<AssignedPatient> {
         return FirebaseFirestore.getInstance().collection("patients")
             .whereEqualTo(professional.assignmentField, professional.uid)
             .whereEqualTo("accountActivated", true)

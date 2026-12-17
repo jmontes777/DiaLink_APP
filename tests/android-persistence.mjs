@@ -42,6 +42,9 @@ const patient = await account();
 const other = await account();
 const nurse = await account();
 const doctor = await account();
+const teamNurse = await account();
+const emptyNurse = await account();
+const inactiveNurse = await account();
 const env = await initializeTestEnvironment({ projectId, firestore: { host: '127.0.0.1', port: 8080 } });
 try {
   await env.withSecurityRulesDisabled(async context => {
@@ -50,6 +53,19 @@ try {
     const now = Timestamp.now();
     batch.set(doc(db, 'users', nurse.uid), { role: 'NURSE', active: true });
     batch.set(doc(db, 'users', doctor.uid), { role: 'NEPHROLOGIST', active: true });
+    batch.set(doc(db, 'users', teamNurse.uid), { role: 'NURSE', active: true, name: 'Marta' });
+    batch.set(doc(db, 'users', emptyNurse.uid), { role: 'NURSE', active: true, name: 'Sara' });
+    batch.set(doc(db, 'users', inactiveNurse.uid), { role: 'NURSE', active: false });
+    for (const [id, name, surname, accountActivated] of [
+      ['DL-001', 'Lucía', 'Vega Ríos', true],
+      ['DL-002', 'Álvaro', 'Álvarez Gil', true],
+      ['DL-003', 'Carmen', 'Molina Pérez', true],
+      ['DL-004', 'Cuenta', 'Sin activar', false],
+    ]) {
+      batch.set(doc(db, 'patients', id), {
+        uid: randomUUID(), name, surname, nurseId: teamNurse.uid, accountActivated,
+      });
+    }
     for (const [id, user] of [['patient001', patient], ['patient002', other]]) {
       batch.set(doc(db, 'users', user.uid), { role: 'PATIENT', active: true, patientId: id });
       batch.set(doc(db, 'patients', id), {
@@ -67,22 +83,28 @@ try {
     await batch.commit();
   });
 
-  // El paciente guarda y los profesionales consultan desde Android con sus propias sesiones.
-  const result = adb('shell', 'am', 'instrument', '-w', '-e', 'class',
-    'com.example.dialinkapp.AndroidPersistenceTest', '-e', 'email', patient.email,
-    '-e', 'nurseEmail', nurse.email, '-e', 'doctorEmail', doctor.email, '-e', 'otherUid', other.uid,
-    '-e', 'password', password, 'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
-  console.log(result.replaceAll(password, '[oculto]').replaceAll(patient.email, '[ficticio]')
-    .replaceAll(nurse.email, '[ficticio]').replaceAll(doctor.email, '[ficticio]'));
-  if (result.includes('Process crashed')) {
-    // Mostrar solo tipos de excepción y ubicaciones de código, sin mensajes ni datos del usuario.
-    const crash = adb('logcat', '-b', 'crash', '-d', '-v', 'raw', 'AndroidRuntime:E', '*:S');
-    for (const line of crash.split(/\r?\n/)) {
-      const location = line.trim().match(/^(?:Caused by: )?[\w.$]+(?:Exception|Error)\b|^at [\w.$]+\([\w.: ]+\)/);
-      if (location) console.log(location[0]);
+  // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
+  for (const journey of ['patientJourney', 'nurseJourney']) {
+    console.log(`Ejecutando ${journey} en demo-dialink`);
+    const result = adb('shell', 'am', 'instrument', '-w', '-e', 'class',
+      `com.example.dialinkapp.AndroidPersistenceTest#${journey}`, '-e', 'email', patient.email,
+      '-e', 'nurseEmail', nurse.email, '-e', 'doctorEmail', doctor.email, '-e', 'otherUid', other.uid,
+      '-e', 'teamEmail', teamNurse.email, '-e', 'emptyEmail', emptyNurse.email,
+      '-e', 'inactiveEmail', inactiveNurse.email, '-e', 'password', password,
+      'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
+    console.log(result.replaceAll(password, '[oculto]').replace(/[\w-]+@example\.invalid/g, '[ficticio]'));
+    if (result.includes('Process crashed')) {
+      // Mostrar solo tipos de excepción y ubicaciones de código, sin mensajes ni datos del usuario.
+      const crash = adb('logcat', '-b', 'crash', '-d', '-v', 'raw', 'AndroidRuntime:E', '*:S');
+      for (const line of crash.split(/\r?\n/)) {
+        const location = line.trim().match(/^(?:Caused by: )?[\w.$]+(?:Exception|Error)\b|^at [\w.$]+\([\w.: ]+\)/);
+        if (location) console.log(location[0]);
+      }
     }
+    assert.ok(result.includes('OK (1 test)'), 'Falló la prueba instrumentada');
   }
-  assert.ok(result.includes('OK (1 test)'), 'Falló la prueba instrumentada');
+  adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/nurse', resolve('.cache'));
+  console.log('Panel, listado y ficha verificados. Capturas locales en .cache/nurse.');
 
   await env.withSecurityRulesDisabled(async context => {
     const db = context.firestore();

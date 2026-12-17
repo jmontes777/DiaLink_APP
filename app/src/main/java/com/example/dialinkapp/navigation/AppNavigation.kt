@@ -1,6 +1,8 @@
 package com.example.dialinkapp.navigation
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -16,6 +18,11 @@ import com.example.dialinkapp.screens.authentication.LoginPage
 import com.example.dialinkapp.screens.authentication.SignUpPage
 import com.example.dialinkapp.screens.doctor.HomeDoctor
 import com.example.dialinkapp.screens.nurse.HomeNurse
+import com.example.dialinkapp.screens.nurse.NursePatientDetail
+import com.example.dialinkapp.screens.nurse.NursePatientList
+import com.example.dialinkapp.screens.nurse.NurseScaffold
+import com.example.dialinkapp.screens.nurse.NurseState
+import com.example.dialinkapp.screens.nurse.NurseViewModel
 import com.example.dialinkapp.screens.patient.ChatScreen
 import com.example.dialinkapp.screens.patient.GuideScreen
 import com.example.dialinkapp.screens.patient.HistoryScreen
@@ -28,6 +35,8 @@ import com.example.dialinkapp.screens.patient.RecordVitalSignsScreen
 private const val LOGIN = "Login"
 private const val ACTIVATION = "SignUpPage"
 private const val HOME_NURSE = "HomeNurse"
+private const val NURSE_PATIENTS = "NursePatients"
+private const val NURSE_DETAIL = "NursePatientDetail"
 private const val HOME_DOCTOR = "HomeDoctor"
 
 @Composable
@@ -45,6 +54,16 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
     // Al cambiar de sesión o rol se crea otro controlador y se descarta la pila anterior.
     key(session?.uid, role) {
         val navController = rememberNavController()
+        // Las tres pantallas de enfermería comparten una única carga por sesión.
+        val nurseModel = if (role == UserRole.NURSE) {
+            val model = viewModel<NurseViewModel>()
+            DisposableEffect(session.uid) {
+                model.loadPatients(session.uid)
+                onDispose { model.clearSession() }
+            }
+            model
+        } else null
+
         NavHost(navController = navController, startDestination = startDestination) {
             when (role) {
                 null -> {
@@ -81,7 +100,56 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                     composable("Guide") { GuideScreen(navController) }
                     composable("Chat") { ChatScreen(navController) }
                 }
-                UserRole.NURSE -> composable(HOME_NURSE) { HomeNurse(authViewModel::signOut) }
+                UserRole.NURSE -> {
+                    val model = checkNotNull(nurseModel)
+                    val reload = { model.loadPatients(session.uid) }
+                    val openList = {
+                        navController.navigate(NURSE_PATIENTS) {
+                            popUpTo(HOME_NURSE)
+                            launchSingleTop = true
+                        }
+                    }
+                    composable(HOME_NURSE) {
+                        NurseScaffold(onSignOut = authViewModel::signOut, onPatients = openList) {
+                            HomeNurse(model.state.observeAsState(NurseState.Loading).value, openList, reload)
+                        }
+                    }
+                    composable(NURSE_PATIENTS) {
+                        NurseScaffold(
+                            onSignOut = authViewModel::signOut,
+                            onBack = { navController.popBackStack() },
+                            onHome = { navController.popBackStack(HOME_NURSE, false) }
+                        ) {
+                            NursePatientList(
+                                state = model.state.observeAsState(NurseState.Loading).value,
+                                onSearch = model::search,
+                                onReload = reload,
+                                onPatient = { id ->
+                                    navController.navigate("$NURSE_DETAIL/${Uri.encode(id)}") {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    composable(
+                        "$NURSE_DETAIL/{patientId}",
+                        arguments = listOf(navArgument("patientId") { type = NavType.StringType })
+                    ) { entry ->
+                        NurseScaffold(
+                            onSignOut = authViewModel::signOut,
+                            onBack = { navController.popBackStack() },
+                            onHome = { navController.popBackStack(HOME_NURSE, false) },
+                            onPatients = { navController.popBackStack(NURSE_PATIENTS, false) }
+                        ) {
+                            NursePatientDetail(
+                                state = model.state.observeAsState(NurseState.Loading).value,
+                                patientId = entry.arguments?.getString("patientId"),
+                                onRetry = reload
+                            )
+                        }
+                    }
+                }
                 UserRole.NEPHROLOGIST -> composable(HOME_DOCTOR) { HomeDoctor(authViewModel::signOut) }
             }
         }
