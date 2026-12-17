@@ -11,6 +11,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -277,6 +278,109 @@ class AndroidPersistenceTest {
         File(compose.activity.getExternalFilesDir("nurse"), "$name.png").outputStream().use {
             check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
+    }
+
+    // La captura del dispositivo incluye el diálogo de confirmación, que tiene su propia ventana.
+    private fun captureReview(name: String) {
+        compose.waitForIdle()
+        val image = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        File(compose.activity.getExternalFilesDir("review"), "$name.png").outputStream().use {
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    @Test
+    fun reviewJourney() = withLocalFirebase { auth, db ->
+        compose.setContent { AppTheme { AppNavigation() } }
+        val args = InstrumentationRegistry.getArguments()
+        val latest = "Peso: 63,5 kg"
+        val notes = "He revisado las constantes del registro."
+        val takeNotes = "Revisado el horario de la toma."
+        fun find(text: String) = compose.onNode(hasScrollToIndexAction())
+            .performScrollToNode(hasText(text)).let { compose.onNodeWithText(text).assertIsDisplayed() }
+        fun back() = compose.onNodeWithContentDescription("Volver").performClick()
+        waitFor("Iniciar sesión")
+        val fields = compose.onAllNodes(hasSetTextAction())
+        fields[0].performTextReplacement(checkNotNull(args.getString("teamEmail")))
+        fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+        click("Entrar")
+        waitFor("¡Hola, Marta!")
+        captureReview("01-panel")
+        click("Revisar registros")
+        waitFor("3 pacientes")
+        compose.onNodeWithText("Álvarez Gil, Álvaro").performClick()
+        waitFor("No hay revisiones pendientes.")
+        back()
+        waitFor("3 pacientes")
+        compose.onNodeWithText("Molina Pérez, Carmen").performClick()
+        waitFor(latest)
+        captureReview("02-pendientes")
+        compose.onNodeWithText(latest).performClick()
+        waitFor("Toma 2")
+        find("Validar constantes").assertIsEnabled().performClick()
+        click("Cancelar")
+        find("Validar constantes").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement(notes)
+        captureReview("03-confirmar")
+        runBlocking { db.disableNetwork().await() }
+        click("Confirmar validación")
+        waitFor("Reintentar")
+        compose.onNodeWithText("Revisión guardada.").assertDoesNotExist()
+        compose.onNodeWithText(notes).assertExists()
+        captureReview("04-error")
+        runBlocking { db.enableNetwork().await() }
+        click("Reintentar")
+        waitFor("Revisión guardada.")
+        captureReview("05-guardada")
+        click("Aceptar")
+        find("Ejemplo 2")
+        find(notes)
+        compose.onNodeWithText("Validar constantes").assertDoesNotExist()
+        back()
+        waitFor("Constantes validadas")
+        captureReview("06-toma-pendiente")
+        compose.onNodeWithText(latest).performClick()
+        waitFor("Toma 2")
+        find("Validar intercambio").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement(takeNotes)
+        click("Confirmar validación")
+        waitFor("Revisión guardada.")
+        click("Aceptar")
+        find(takeNotes)
+        back()
+        waitFor("Registros pendientes")
+        compose.onNodeWithText(latest).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Actualizar registros").performClick()
+        waitFor("Peso: 62,5 kg")
+        compose.onNodeWithText(latest).assertDoesNotExist()
+        compose.onNodeWithText("Pacientes").performClick()
+        waitFor("Mis pacientes")
+        compose.onNodeWithText("Molina Pérez, Carmen").performClick()
+        click("Ver registros clínicos")
+        waitFor(latest)
+        compose.onNodeWithText(latest).performClick()
+        waitFor("Toma 2")
+        find(notes)
+        captureReview("07-constantes")
+        find(takeNotes)
+        captureReview("08-intercambio")
+        compose.onNodeWithText("Validar intercambio").assertDoesNotExist()
+        runBlocking {
+            val repo = FirestoreRepo()
+            val patient = repo.loadAssignedPatients().single { it.id == "DL-003" }
+            val daily = repo.loadAssignedDailyRecords(patient).first()
+            val take = repo.loadAssignedExchanges(daily).single()
+            check(daily.notes == "Ejemplo 2" && daily.review?.nurseNotes == notes)
+            check(take.review?.nurseNotes == takeNotes)
+            for (review in listOfNotNull(daily.review, take.review)) {
+                check(review.reviewedBy == auth.currentUser?.uid && review.reviewedAtMillis > 0)
+            }
+            val repeated = repo.validateRecord(daily, take, "Reintento")
+            check(!repeated.created && repeated.review == take.review)
+        }
+        compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+        waitFor("Iniciar sesión")
+        check(auth.currentUser == null)
     }
 
     @OptIn(ExperimentalTestApi::class)

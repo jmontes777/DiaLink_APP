@@ -4,6 +4,9 @@ import com.example.dialinkapp.data.AssignedPatient
 import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.DailyRecordOption
 import com.example.dialinkapp.data.Exchange
+import com.example.dialinkapp.data.MAX_NURSE_NOTES
+import com.example.dialinkapp.data.NurseReview
+import com.example.dialinkapp.data.ReviewResult
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.CollectionReference
@@ -111,7 +114,9 @@ internal class FirestoreRepo {
         check(authenticatedUid() == owner.uid)
         val existing = result.documents.singleOrNull()
         if (existing != null) {
-            check(existing.getTimestamp("createdAt") != null && existing.data?.minus("createdAt") == data)
+            // Una revisión posterior no cambia los datos originales de un reintento del paciente.
+            val original = existing.data?.minus(listOf("createdAt", "status", "reviewedBy", "reviewedAt", "nurseNotes"))
+            check(existing.getTimestamp("createdAt") != null && original == data.minus("status"))
             return
         }
 
@@ -172,6 +177,23 @@ internal class FirestoreRepo {
     private fun DocumentSnapshot.timeMillis(field: String): Long =
         checkNotNull(getTimestamp(field)).toDate().time
 
+    private fun DocumentSnapshot.reviewStatus(): String {
+        val status = if (contains("status")) getString("status") else "PENDING"
+        if (status == "PENDING" && listOf("reviewedBy", "reviewedAt", "nurseNotes").none { contains(it) }) {
+            return "PENDING"
+        }
+        return if (status == "VALIDATED") status else "UNKNOWN"
+    }
+
+    private fun DocumentSnapshot.review(): NurseReview? {
+        if (getString("status") != "VALIDATED") return null
+        return NurseReview(
+            reviewedBy = checkNotNull(getString("reviewedBy")),
+            reviewedAtMillis = timeMillis("reviewedAt"),
+            nurseNotes = checkNotNull(getString("nurseNotes"))
+        )
+    }
+
     suspend fun loadAssignedDailyRecords(patient: AssignedPatient): List<DailyRecord> {
         val professional = verifiedProfessional()
         return FirebaseFirestore.getInstance().collection("dailyRecords")
@@ -188,8 +210,9 @@ internal class FirestoreRepo {
                     systolic = checkNotNull(document.getLong("systolic")),
                     diastolic = checkNotNull(document.getLong("diastolic")),
                     orificeStatus = checkNotNull(document.getString("orificeStatus")),
-                    status = checkNotNull(document.getString("status")),
-                    notes = document.getString("notes")
+                    status = document.reviewStatus(),
+                    notes = document.getString("notes"),
+                    review = document.review()
                 )
             }.sortedByDescending { it.recordedAtMillis }
     }
@@ -211,9 +234,42 @@ internal class FirestoreRepo {
                     endedAtMillis = document.timeMillis("endedAt"),
                     exchangeNumber = checkNotNull(document.getLong("exchangeNumber")),
                     drainedVolumeMl = checkNotNull(document.getDouble("drainedVolumeMl")),
-                    appearance = checkNotNull(document.getString("appearance"))
+                    appearance = checkNotNull(document.getString("appearance")),
+                    status = document.reviewStatus(),
+                    review = document.review()
                 )
             }.sortedBy { it.startedAtMillis }
+    }
+
+    suspend fun validateRecord(record: DailyRecord, exchange: Exchange?, notes: String): ReviewResult {
+        require(notes.length <= MAX_NURSE_NOTES)
+        val nurse = verifiedProfessional()
+        check(nurse.assignmentField == "nurseId")
+        val db = FirebaseFirestore.getInstance()
+        val target = if (exchange == null) db.collection("dailyRecords").document(record.id)
+            else db.collection("exchanges").document(exchange.id)
+
+        // Si hay otra escritura, Firestore vuelve a leer antes de decidir si aún se puede validar.
+        val created = db.runTransaction { transaction ->
+            val current = transaction.get(target)
+            check(authenticatedUid() == nurse.uid)
+            check(current.get("patientId") == record.patientId && current.get("patientUid") == record.patientUid)
+            if (exchange != null) check(current.get("dailyRecordId") == record.id)
+            if (current.reviewStatus() == "VALIDATED") return@runTransaction false
+            check(current.reviewStatus() == "PENDING")
+            transaction.update(target, mapOf(
+                "status" to "VALIDATED",
+                "reviewedBy" to nurse.uid,
+                "reviewedAt" to FieldValue.serverTimestamp(),
+                "nurseNotes" to notes
+            ))
+            true
+        }.await()
+
+        // Solo el servidor conoce la hora definitiva, también si se perdió una respuesta previa.
+        val saved = target.get(Source.SERVER).await()
+        check(authenticatedUid() == nurse.uid && !saved.metadata.isFromCache && !saved.metadata.hasPendingWrites())
+        return ReviewResult(checkNotNull(saved.review()), created)
     }
 
     // La identidad procede siempre de la sesión de Firebase Auth, nunca del formulario.

@@ -57,10 +57,11 @@ class NurseAccessibilityTest {
                     val back = { screen = "home" }
                     NurseScaffold(onSignOut = {}, onBack = if (screen == "home") null else back) {
                         when (screen) {
-                            "home" -> HomeNurse(state, { screen = "list" }, {})
+                            "home" -> HomeNurse(state, { screen = "list" }, {}, {})
                             "list" -> NursePatientList(state, {}, {}) { screen = it }
-                            "records" -> NurseRecords(state, records, { screen = "detail" }, {})
-                            "detail" -> NurseRecords(state, records.copy(selected = daily, exchanges = listOf(take)), {}, {})
+                            "records" -> NurseRecords(state, records, { screen = "detail" }, {}, {}, {}, {}, {})
+                            "detail" -> NurseRecords(state, records.copy(selected = daily, exchanges = listOf(take)),
+                                {}, {}, {}, {}, {}, {})
                             else -> NursePatientDetail(state, screen, {}) { screen = "records" }
                         }
                     }
@@ -84,8 +85,9 @@ class NurseAccessibilityTest {
         val list = compose.onNode(hasScrollToIndexAction())
         list.performScrollToNode(hasText("Peso: 65,5 kg"))
         compose.onNodeWithText("Peso: 65,5 kg").assertIsDisplayed().performClick()
-        for (text in listOf("Tensión arterial: 120/80 mmHg", "Orificio: Bien", "Pendiente de revisión",
-            "Ejemplo", "Volumen drenado: 500 ml", "Aspecto: Turbio")) {
+        for (text in listOf("Constantes pendientes", "Tensión arterial: 120/80 mmHg", "Orificio: Bien",
+            "Ejemplo", "Validar constantes", "Intercambio pendiente", "Volumen drenado: 500 ml",
+            "Aspecto: Turbio", "Validar intercambio")) {
             list.performScrollToNode(hasText(text))
             compose.onNodeWithText(text).assertIsDisplayed()
         }

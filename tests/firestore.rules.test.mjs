@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  addDoc, collection, deleteDoc, doc, documentId, getDocFromServer, getDocsFromServer,
+  addDoc, collection, deleteDoc, deleteField, doc, documentId, getDocFromServer, getDocsFromServer,
   endAt, orderBy, query, serverTimestamp, setDoc, setLogLevel, startAt, Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 
@@ -433,4 +433,133 @@ for (const [uid, field] of [
 test('32 · Denegar consultas profesionales sin sesión, aunque se conozcan los filtros', async () => {
   await denied(getDocsFromServer(assignedPatients(clients.guest, 'nurseId', team.nurseId)));
   await denyPatientAccess(clients.guest, 'alice');
+});
+
+function review(uid = 'nurse', nurseNotes = 'Revisión de prueba') {
+  return { status: 'VALIDATED', reviewedBy: uid, reviewedAt: serverTimestamp(), nurseNotes };
+}
+
+for (const path of Object.keys(records)) {
+  const ref = (id = 'alice', uid = 'nurse') => doc(clients[uid], path, id);
+  const create = async () => {
+    const data = payload(path, 'alice');
+    if (path === 'dailyRecords') data.notes = 'Observación original';
+    const saved = await addDoc(collection(clients.alice, path), data);
+    return ref(saved.id);
+  };
+
+  test(`Revisión · ${path} · Guardar una vez, releer y conservar los datos originales`, async () => {
+    const target = await create();
+    const original = (await getDocFromServer(target)).data();
+    const fields = review('nurse', 'a'.repeat(1000));
+    await updateDoc(target, fields);
+    const saved = (await getDocFromServer(target)).data();
+    assert.ok(saved.reviewedAt instanceof Timestamp);
+    assert.deepEqual(saved, { ...original, ...fields, reviewedAt: saved.reviewedAt });
+    await denied(updateDoc(target, review()));
+    await denied(updateDoc(target, { nurseNotes: 'Sustituir' }));
+    await denied(updateDoc(target, { reviewedAt: deleteField() }));
+    await denied(updateDoc(target, { status: 'PENDING' }));
+    await denied(setDoc(target, original));
+    await denied(deleteDoc(target));
+    for (const reader of ['nurse', 'doctor', 'alice']) {
+      assert.deepEqual((await getDocFromServer(ref(target.id, reader))).data(), saved);
+    }
+  });
+
+  test(`Revisión · ${path} · Rechazar paciente, nefrólogo, otro enfermero y acceso sin sesión`, async () => {
+    for (const uid of ['alice', 'doctor', 'nextNurse', 'guest']) {
+      await denied(updateDoc(ref('alice', uid), review(uid)));
+    }
+    for (const id of ['disabled', 'missing', 'bob']) await denied(updateDoc(ref(id), review()));
+    const badIds = path === 'dailyRecords' ? ['wrongFile', 'wrongUid']
+      : ['bad-absent', 'bad-bob', 'bad-wrongFile', 'bad-wrongUid'];
+    for (const id of badIds) await denied(updateDoc(ref(id), review()));
+  });
+
+  test(`Revisión · ${path} · Asignar sin perfil activo de enfermería no basta`, async () => {
+    for (const uid of ['inactiveNurse', 'invalidNurse', 'noProfile', 'noRole', 'wrongRole', 'doctor', 'alice']) {
+      await withAssignment('nurseId', uid, () => denied(updateDoc(ref('alice', uid), review(uid))));
+    }
+  });
+
+  test(`Revisión · ${path} · Solo la nueva asignación puede validar`, async () => {
+    const target = await create();
+    await withAssignment('nurseId', 'nextNurse', async () => {
+      await denied(updateDoc(target, review()));
+      await updateDoc(ref(target.id, 'nextNurse'), review('nextNurse', ''));
+    });
+    await denied(updateDoc(target, review()));
+    assert.equal((await getDocFromServer(target)).get('reviewedBy'), 'nextNurse');
+  });
+
+  test(`Revisión · ${path} · Exigir identidad, fecha del servidor y notas de hasta 1000 caracteres`, async () => {
+    for (const change of [
+      { reviewedBy: 'nextNurse' }, { reviewedAt: start }, { status: 'PENDING' }, { status: 'NORMAL' },
+      { nurseNotes: 1 }, { nurseNotes: null }, { nurseNotes: 'a'.repeat(1001) }, { other: true },
+    ]) await denied(updateDoc(ref(), { ...review(), ...change }));
+    for (const key of Object.keys(review())) {
+      const partial = review();
+      delete partial[key];
+      await denied(updateDoc(ref(), partial));
+      await denied(addDoc(collection(clients.alice, path), { ...payload(path, 'alice'), [key]: review()[key] }));
+    }
+  });
+
+  test(`Revisión · ${path} · Prohibir cambios y borrados de cualquier dato original`, async () => {
+    const target = await create();
+    const before = (await getDocFromServer(target)).data();
+    for (const [key, value] of Object.entries(before)) {
+      if (key === 'status') continue;
+      const replacement = value instanceof Timestamp ? Timestamp.fromMillis(0)
+        : typeof value === 'number' ? value + 1 : 'otro';
+      for (const change of [replacement, deleteField()]) {
+        await denied(updateDoc(target, { ...review(), [key]: change }));
+      }
+    }
+    assert.deepEqual((await getDocFromServer(target)).data(), before);
+  });
+
+  test(`Revisión · ${path} · Compatibilidad sin estado y rechazo de estados ambiguos`, async () => {
+    const target = await create();
+    const seed = data => environment.withSecurityRulesDisabled(context =>
+      updateDoc(doc(context.firestore(), path, target.id), data));
+    await seed({ status: 'UNKNOWN' });
+    await denied(updateDoc(target, review()));
+    await seed({ status: deleteField(), nurseNotes: 'Preexistente' });
+    await denied(updateDoc(target, review()));
+    await seed({ nurseNotes: deleteField() });
+    await updateDoc(target, review());
+    assert.equal((await getDocFromServer(target)).get('status'), 'VALIDATED');
+  });
+
+  test(`Revisión · ${path} · Dos clientes simultáneos solo pueden guardar una revisión`, async () => {
+    const target = await create();
+    const other = environment.authenticatedContext('nurse').firestore();
+    const writes = await Promise.allSettled([target, doc(other, path, target.id)].map((item, index) =>
+      updateDoc(item, review('nurse', String(index)))));
+    assert.equal(writes.filter(r => r.status === 'fulfilled').length, 1);
+    assert.equal(writes.find(r => r.status === 'rejected').reason.code, 'permission-denied');
+    assert.equal((await getDocFromServer(target)).get('nurseNotes'),
+      String(writes.findIndex(r => r.status === 'fulfilled')));
+  });
+}
+
+test('Revisión · Constantes y tomas independientes, también al añadir otra toma después', async () => {
+  const patient = clients.alice;
+  const daily = await addDoc(collection(patient, 'dailyRecords'), payload('dailyRecords', 'alice'));
+  const addTake = exchangeNumber => addDoc(collection(patient, 'exchanges'),
+    { ...payload('exchanges', 'alice'), dailyRecordId: daily.id, exchangeNumber });
+  const first = await addTake(1);
+  await updateDoc(doc(clients.nurse, first.path), review());
+  assert.equal((await getDocFromServer(daily)).get('status'), 'PENDING');
+  await updateDoc(doc(clients.nurse, daily.path), review());
+  const saved = (await getDocFromServer(daily)).data();
+  const second = await addTake(2);
+  const takes = await getDocsFromServer(clinicalQuery(clients.nurse, 'exchanges', 'alice', daily.id));
+  assert.equal(takes.size, 2);
+  assert.equal(takes.docs.find(d => d.id === first.id).get('status'), 'VALIDATED');
+  assert.equal(takes.docs.find(d => d.id === second.id).get('status'), undefined);
+  await updateDoc(doc(clients.nurse, second.path), review());
+  assert.deepEqual((await getDocFromServer(daily)).data(), saved);
 });

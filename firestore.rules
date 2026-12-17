@@ -81,6 +81,20 @@ service cloud.firestore {
         && validId(d.dailyRecordId) && samePatient(d);
     }
 
+    // Los documentos anteriores sin estado ni huella de revisión siguen pendientes.
+    function validReview() {
+      let before = resource.data;
+      let after = request.resource.data;
+      return professionalRead(before)
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'NURSE'
+        && before.get('status', 'PENDING') == 'PENDING'
+        && !before.keys().hasAny(['reviewedBy', 'reviewedAt', 'nurseNotes'])
+        && after.diff(before).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt', 'nurseNotes'])
+        && after.status == 'VALIDATED' && after.reviewedBy == request.auth.uid
+        && after.reviewedAt == request.time
+        && after.nurseNotes is string && after.nurseNotes.size() <= 1000;
+    }
+
     // Regla ya publicada: cada usuario puede consultar su propio perfil
     match /users/{uid} {
       allow get: if request.auth != null
@@ -95,12 +109,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // El paciente crea y lee solo sus registros. No puede modificarlos ni borrarlos,
-    // así que tampoco puede cambiar "status" (lo hará enfermería en otra tarea).
+    // El paciente solo crea y lee. Cada documento admite una única revisión de enfermería.
     match /dailyRecords/{recordId} {
       allow get, list: if owns(resource.data) || professionalRead(resource.data);
       allow create: if owns(request.resource.data) && validDailyRecord(request.resource.data);
-      allow update, delete: if false;
+      allow update: if validReview();
+      allow delete: if false;
     }
 
     match /exchanges/{exchangeId} {
@@ -108,7 +122,9 @@ service cloud.firestore {
         || (professionalRead(resource.data) && validId(resource.data.dailyRecordId)
           && samePatient(resource.data));
       allow create: if owns(request.resource.data) && validExchange(request.resource.data);
-      allow update, delete: if false;
+      allow update: if validReview() && validId(resource.data.dailyRecordId)
+        && samePatient(resource.data);
+      allow delete: if false;
     }
 
     // Denegar el acceso al resto de documentos

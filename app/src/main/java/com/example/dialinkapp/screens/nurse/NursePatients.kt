@@ -52,6 +52,7 @@ internal fun NursePatientList(
     state: NurseState,
     onSearch: (String) -> Unit,
     onReload: () -> Unit,
+    reviewMode: Boolean = false,
     onPatient: (String) -> Unit
 ) {
     LazyColumn(
@@ -62,7 +63,8 @@ internal fun NursePatientList(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Mis pacientes", style = MaterialTheme.typography.headlineMedium,
+                    if (reviewMode) "Revisar registros" else "Mis pacientes",
+                    style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.weight(1f).semantics { heading() }
                 )
                 if (state is NurseState.Loaded) {
@@ -76,6 +78,7 @@ internal fun NursePatientList(
             state !is NurseState.Loaded -> item { PatientLoadStatus(state, onReload) }
             state.patients.isEmpty() -> item { PatientMessage("No tienes pacientes asignados.") }
             else -> {
+                if (reviewMode) item { Text("Elige un paciente para ver sus constantes e intercambios pendientes.") }
                 item { PatientSearch(state.query, onSearch) }
                 if (state.matches.isEmpty()) {
                     item { PatientMessage("No hay resultados para esta búsqueda.") }
@@ -90,7 +93,7 @@ internal fun NursePatientList(
                         )
                     }
                     items(state.matches, key = { it.id }) { patient ->
-                        PatientRow(patient, onClick = { onPatient(patient.id) })
+                        PatientRow(patient, reviewMode, onClick = { onPatient(patient.id) })
                     }
                 }
             }
@@ -123,11 +126,11 @@ private fun PatientSearch(query: String, onSearch: (String) -> Unit) {
 }
 
 @Composable
-private fun PatientRow(patient: AssignedPatient, onClick: () -> Unit) {
+private fun PatientRow(patient: AssignedPatient, reviewMode: Boolean, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)
-            .semantics { onClick(label = "Abrir ficha", action = null) },
+            .semantics { onClick(label = if (reviewMode) "Ver registros pendientes" else "Abrir ficha", action = null) },
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         elevation = CardDefaults.cardElevation(defaultElevation = Dimensions.cardElevation)

@@ -70,10 +70,11 @@ try {
       if (recordsOnly && id === 'DL-003') {
         const owner = { patientId: id, patientUid: uid };
         for (const [index, dailyRecordId] of ['first', 'second', 'latest'].entries()) {
-          const time = Timestamp.fromMillis(now.toMillis() - (2 - index) * 86400000);
+          // La última toma termina antes de la revisión, igual que las de días anteriores.
+          const time = Timestamp.fromMillis(now.toMillis() - 3600000 - (2 - index) * 86400000);
           batch.set(doc(db, 'dailyRecords', dailyRecordId), {
             ...owner, createdAt: time, recordedAt: time, weightKg: 61.5 + index,
-            systolic: 123, diastolic: 78, orificeStatus: 'MEDIUM', status: 'PENDING',
+            systolic: 123, diastolic: 78, orificeStatus: 'MEDIUM', ...(index ? { status: 'PENDING' } : {}),
             notes: index ? 'Ejemplo ' + index : '',
           });
           if (index) {
@@ -104,7 +105,7 @@ try {
   });
 
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
-  for (const journey of recordsOnly ? ['recordsJourney'] : ['patientJourney', 'nurseJourney']) {
+  for (const journey of recordsOnly ? ['recordsJourney', 'reviewJourney'] : ['patientJourney', 'nurseJourney']) {
     console.log(`Ejecutando ${journey} en demo-dialink`);
     const result = adb('shell', 'am', 'instrument', '-w', '-e', 'class',
       `com.example.dialinkapp.AndroidPersistenceTest#${journey}`, '-e', 'email', patient.email,
@@ -123,7 +124,10 @@ try {
     }
     assert.ok(result.includes('OK (1 test)'), 'Falló la prueba instrumentada');
   }
-  if (!recordsOnly) {
+  if (recordsOnly) {
+    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/review', resolve('.cache'));
+    console.log('Revisiones verificadas. Capturas locales en .cache/review.');
+  } else {
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/nurse', resolve('.cache'));
     console.log('Panel, listado y ficha verificados. Capturas locales en .cache/nurse.');
   }
@@ -132,8 +136,21 @@ try {
     const db = context.firestore();
     const read = async path => (await getDocsFromServer(collection(db, path))).docs;
     if (recordsOnly) {
-      assert.equal((await read('dailyRecords')).length, 4);
-      assert.equal((await read('exchanges')).length, 2);
+      const daily = await read('dailyRecords');
+      const takes = await read('exchanges');
+      assert.equal(daily.length, 4);
+      assert.equal(takes.length, 2);
+      assert.equal(daily.find(d => d.id === 'latest').get('notes'), 'Ejemplo 2');
+      assert.equal(takes.find(d => d.id === 'take-1').get('status'), undefined);
+      const lastTake = takes.find(d => d.id === 'take-2');
+      assert.ok(lastTake.get('reviewedAt').toMillis() >= lastTake.get('endedAt').toMillis());
+      for (const docs of [daily, takes]) {
+        const reviewed = docs.filter(d => d.get('status') === 'VALIDATED');
+        assert.equal(reviewed.length, 1);
+        assert.equal(reviewed[0].get('reviewedBy'), teamNurse.uid);
+        assert.ok(reviewed[0].get('reviewedAt') instanceof Timestamp);
+        assert.ok(reviewed[0].get('nurseNotes').length > 0);
+      }
       return;
     }
     const records = await read('dailyRecords');

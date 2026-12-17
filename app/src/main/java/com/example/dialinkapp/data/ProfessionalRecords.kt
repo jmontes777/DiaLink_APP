@@ -8,6 +8,16 @@ data class AssignedPatient(
     val surname: String
 )
 
+const val MAX_NURSE_NOTES = 1000
+
+data class NurseReview(
+    val reviewedBy: String,
+    val reviewedAtMillis: Long,
+    val nurseNotes: String
+)
+
+data class ReviewResult(val review: NurseReview, val created: Boolean)
+
 data class DailyRecord(
     val id: String,
     val patientId: String,
@@ -19,7 +29,8 @@ data class DailyRecord(
     val diastolic: Long,
     val orificeStatus: String,
     val status: String,
-    val notes: String?
+    val notes: String?,
+    val review: NurseReview? = null
 )
 
 data class Exchange(
@@ -32,5 +43,7 @@ data class Exchange(
     val endedAtMillis: Long,
     val exchangeNumber: Long,
     val drainedVolumeMl: Double,
-    val appearance: String
+    val appearance: String,
+    val status: String = "PENDING",
+    val review: NurseReview? = null
 )

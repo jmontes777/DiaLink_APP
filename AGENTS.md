@@ -94,7 +94,15 @@ Modelo Firestore propuesto, pendiente de verificar/aprobar:
 
 La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surname`, `email`, `birthDate`, `phone`, `nephrologistId`, `nurseId`, `accountActivated` y `createdAt`. Conservar estos nombres al trabajar con las fichas. El campo `patientUid` de los registros es distinto de `uid` de la ficha.
 
-Reglas de seguridad obligatorias:
+### Revisión de enfermería (Tarea 11)
+
+- Cada documento de `dailyRecords` y `exchanges` tiene una revisión independiente. El estado de las constantes solo describe esas constantes. Un intercambio nuevo queda pendiente aunque las constantes ya estén validadas.
+- Se conserva la creación anterior. El paciente crea las constantes con `status: "PENDING"` y los intercambios sin campos de revisión. La ausencia de `status` equivale a `PENDING` únicamente si tampoco hay `reviewedBy`, `reviewedAt` ni `nurseNotes`. Así se admiten registros anteriores sin migración. No sobrescribir estados desconocidos ni revisiones parciales.
+- Al confirmar, solo el enfermero activo asignado puede guardar una vez `status: "VALIDATED"`, `reviewedBy` (UID de Firebase Auth), `reviewedAt` (marca de tiempo del servidor) y `nurseNotes` (texto opcional de hasta 1000 caracteres, cadena vacía si se omite). Se conserva `notes` del paciente. La validación acredita la revisión de enfermería y no implica normalidad clínica.
+- `FirestoreRepo.validateRecord` usa una transacción por documento y relee del servidor la revisión definitiva. Las reglas verifican la asignación vigente, el vínculo del intercambio con las constantes y los cuatro únicos campos modificables. Las lecturas existentes se mantienen. El paciente y los profesionales autorizados con acceso al documento también pueden leer sus campos de revisión.
+- «Revisar registros» utiliza el listado de pacientes asignados. Solo al elegir una ficha se consultan sus constantes y, por cada registro, sus intercambios filtrados por `patientId`, `patientUid` y `dailyRecordId`. Actualizar el listado para ver nuevas tomas. Las reglas son locales hasta que el equipo autorice su publicación.
+
+### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.
 - Activación mediante operación de servidor (p. ej. Cloud Functions y Admin SDK, si el equipo aprueba el entorno). No permitir que el cliente liste códigos/fichas pendientes ni cree perfiles autorizados. Código de alta entropía, uso único, caducidad, verificador protegido, límites de intentos y errores genéricos que eviten enumeración de usuarios. Prever consumo concurrente, reintentos y recuperación ante fallos parciales entre Auth y Firestore; no afirmar que ambas operaciones son una única transacción.

@@ -5,8 +5,11 @@ import androidx.arch.core.executor.TaskExecutor
 import com.example.dialinkapp.data.AssignedPatient
 import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.Exchange
+import com.example.dialinkapp.data.NurseReview
+import com.example.dialinkapp.data.ReviewResult
 import com.example.dialinkapp.screens.nurse.NurseState
 import com.example.dialinkapp.screens.nurse.NurseViewModel
+import com.example.dialinkapp.screens.nurse.ReviewStep
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +73,106 @@ class NurseViewModelTest {
         assertEquals(listOf(daily), model.clinical.value?.records)
         assertEquals(1, reads)
         model.clearSession()
+        assertNull(model.clinical.value)
+    }
+
+    @Test
+    fun reviewRequiresConfirmationAndPreservesNotesUntilTheServerResponds() {
+        val daily = DailyRecord("r", "a", "1", 0, 0, 65.5, 120, 80, "GOOD", "PENDING", "Original")
+        val server = CompletableDeferred<ReviewResult>()
+        var calls = 0
+        val model = NurseViewModel(scope, { listOf(daily) }, { emptyList() }, { record, exchange, notes ->
+            assertEquals(daily, record)
+            assertNull(exchange)
+            assertEquals("Ejemplo", notes)
+            if (++calls == 1) error("sin conexión")
+            server.await()
+        }) { "Marta" to patients }
+        fun state() = model.clinical.value!!
+        model.loadPatients("nurse")
+        model.loadRecords("a")
+        model.selectRecord("r")
+        model.openReview("unknown")
+        assertNull(state().dialog)
+        model.openReview(null)
+        model.editNotes("a".repeat(1001))
+        model.confirmReview()
+        model.dismissReview()
+        model.confirmReview()
+        assertEquals(0, calls)
+        model.openReview(null)
+        model.editNotes("Ejemplo")
+        assertEquals(0, calls)
+        model.confirmReview()
+        assertEquals(ReviewStep.ERROR, state().dialog?.step)
+        assertEquals("Ejemplo", state().dialog?.notes)
+        model.confirmReview()
+        model.confirmReview()
+        model.dismissReview()
+        assertEquals(2, calls)
+        assertEquals(ReviewStep.SAVING, state().dialog?.step)
+        assertEquals(daily, state().selected)
+        val saved = NurseReview("nurse", 123, "Ejemplo")
+        server.complete(ReviewResult(saved, true))
+        assertEquals(ReviewStep.SAVED, state().dialog?.step)
+        assertEquals(saved, state().selected?.review)
+        assertEquals("Original", state().selected?.notes)
+        assertEquals(state().selected, state().records.single())
+        model.dismissReview()
+        model.openReview(null)
+        model.confirmReview()
+        assertNull(state().dialog)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun pendingFilterIncludesLaterExchangesAndKeepsEachReviewSeparate() {
+        val saved = NurseReview("nurse", 100, "Constantes")
+        val daily = DailyRecord("r", "a", "1", 0, 0, 65.5, 120, 80, "GOOD", "VALIDATED", null, saved)
+        val take = Exchange("e", "a", "1", daily.id, 0, 0, 1, 1, 500.0, "CLEAR")
+        val prior = NurseReview("nurse", 200, "Ya guardada")
+        val model = NurseViewModel(scope, { listOf(daily, daily.copy(id = "done")) }, {
+            if (it.id == daily.id) listOf(take, take.copy(id = "other", status = "VALIDATED", review = prior))
+            else emptyList()
+        }, { _, exchange, _ ->
+            assertEquals(take, exchange)
+            ReviewResult(prior, false)
+        }) { "Marta" to patients }
+        fun state() = model.clinical.value!!
+        model.loadPatients("nurse")
+        model.loadRecords("a", pendingOnly = true)
+        assertEquals(listOf(daily), state().visibleRecords)
+        assertEquals(1, state().pendingExchanges?.get("r"))
+        model.selectRecord("r")
+        model.openReview(null)
+        model.openReview("other")
+        assertNull(state().dialog)
+        model.openReview("e")
+        model.editNotes("Segundo intento")
+        model.confirmReview()
+        assertEquals(ReviewStep.ALREADY_REVIEWED, state().dialog?.step)
+        assertEquals(prior, state().exchanges.first().review)
+        assertEquals(daily, state().selected)
+        model.dismissReview()
+        model.backToRecords()
+        assertTrue(state().visibleRecords.isEmpty())
+    }
+
+    @Test
+    fun reviewCannotRestoreNotesAfterSignOut() {
+        val daily = DailyRecord("r", "a", "1", 0, 0, 65.5, 120, 80, "GOOD", "PENDING", null)
+        val server = CompletableDeferred<ReviewResult>()
+        val model = NurseViewModel(scope, { listOf(daily) }, { emptyList() }, { _, _, _ ->
+            server.await()
+        }) { "Marta" to patients }
+        model.loadPatients("nurse")
+        model.loadRecords("a")
+        model.selectRecord("r")
+        model.openReview(null)
+        model.editNotes("Ejemplo")
+        model.confirmReview()
+        model.clearSession()
+        server.complete(ReviewResult(NurseReview("nurse", 100, "Ejemplo"), true))
         assertNull(model.clinical.value)
     }
 

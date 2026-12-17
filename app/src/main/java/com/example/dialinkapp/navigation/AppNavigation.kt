@@ -38,6 +38,7 @@ private const val LOGIN = "Login"
 private const val ACTIVATION = "SignUpPage"
 private const val HOME_NURSE = "HomeNurse"
 private const val NURSE_PATIENTS = "NursePatients"
+private const val NURSE_REVIEW = "NurseReview"
 private const val NURSE_DETAIL = "NursePatientDetail"
 private const val NURSE_RECORDS = "NurseRecords"
 private const val HOME_DOCTOR = "HomeDoctor"
@@ -57,7 +58,7 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
     // Al cambiar de sesión o rol se crea otro controlador y se descarta la pila anterior.
     key(session?.uid, role) {
         val navController = rememberNavController()
-        // Las tres pantallas de enfermería comparten una única carga por sesión.
+        // Las pantallas de enfermería comparten el listado de la sesión.
         val nurseModel = if (role == UserRole.NURSE) {
             val model = viewModel<NurseViewModel>()
             DisposableEffect(session.uid) {
@@ -114,25 +115,33 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                     }
                     composable(HOME_NURSE) {
                         NurseScaffold(onSignOut = authViewModel::signOut, onPatients = openList) {
-                            HomeNurse(model.state.observeAsState(NurseState.Loading).value, openList, reload)
+                            HomeNurse(model.state.observeAsState(NurseState.Loading).value, openList, reload) {
+                                model.search("")
+                                navController.navigate(NURSE_REVIEW) { launchSingleTop = true }
+                            }
                         }
                     }
-                    composable(NURSE_PATIENTS) {
-                        NurseScaffold(
-                            onSignOut = authViewModel::signOut,
-                            onBack = { navController.popBackStack() },
-                            onHome = { navController.popBackStack(HOME_NURSE, false) }
-                        ) {
-                            NursePatientList(
-                                state = model.state.observeAsState(NurseState.Loading).value,
-                                onSearch = model::search,
-                                onReload = reload,
-                                onPatient = { id ->
-                                    navController.navigate("$NURSE_DETAIL/${Uri.encode(id)}") {
-                                        launchSingleTop = true
+                    for (route in listOf(NURSE_PATIENTS, NURSE_REVIEW)) {
+                        composable(route) {
+                            val review = route == NURSE_REVIEW
+                            NurseScaffold(
+                                onSignOut = authViewModel::signOut,
+                                onBack = { navController.popBackStack() },
+                                onHome = { navController.popBackStack(HOME_NURSE, false) },
+                                onPatients = if (review) openList else null
+                            ) {
+                                NursePatientList(
+                                    state = model.state.observeAsState(NurseState.Loading).value,
+                                    onSearch = model::search,
+                                    onReload = reload,
+                                    reviewMode = review,
+                                    onPatient = { id ->
+                                        val destination = if (review) "$NURSE_RECORDS/${Uri.encode(id)}?pending=true"
+                                            else "$NURSE_DETAIL/${Uri.encode(id)}"
+                                        navController.navigate(destination) { launchSingleTop = true }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                     composable(
@@ -158,14 +167,21 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                         }
                     }
                     composable(
-                        "$NURSE_RECORDS/{patientId}",
-                        arguments = listOf(navArgument("patientId") { type = NavType.StringType })
+                        "$NURSE_RECORDS/{patientId}?pending={pending}",
+                        arguments = listOf(
+                            navArgument("patientId") { type = NavType.StringType },
+                            navArgument("pending") {
+                                type = NavType.BoolType
+                                defaultValue = false
+                            }
+                        )
                     ) { entry ->
                         val id = entry.arguments?.getString("patientId")
+                        val pending = entry.arguments?.getBoolean("pending") == true
                         val panel = model.state.observeAsState(NurseState.Loading).value
                         val clinical = model.clinical.observeAsState().value?.takeIf { it.patient.id == id }
-                        DisposableEffect(id, panel) {
-                            model.loadRecords(id)
+                        DisposableEffect(id, panel, pending) {
+                            model.loadRecords(id, pending)
                             onDispose { model.clearRecords() }
                         }
                         val showingDetail = clinical?.selected != null
@@ -176,15 +192,21 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                                 if (showingDetail) model.backToRecords() else navController.popBackStack()
                             },
                             onHome = { navController.popBackStack(HOME_NURSE, false) },
-                            onPatients = { navController.popBackStack(NURSE_PATIENTS, false) }
+                            onPatients = {
+                                if (pending) openList() else navController.popBackStack(NURSE_PATIENTS, false)
+                            }
                         ) {
                             NurseRecords(
                                 panel, clinical, model::selectRecord,
+                                onReview = model::openReview,
+                                onNotes = model::editNotes,
+                                onConfirm = model::confirmReview,
+                                onDismiss = model::dismissReview,
                                 onRetry = {
                                     when {
                                         panel == NurseState.Error -> reload()
                                         clinical?.selected != null -> model.selectRecord(clinical.selected.id)
-                                        else -> model.loadRecords(id)
+                                        else -> model.loadRecords(id, pending)
                                     }
                                 }
                             )
