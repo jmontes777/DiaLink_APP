@@ -1,12 +1,17 @@
 package com.example.dialinkapp.repository
 
+import com.example.dialinkapp.data.AssignedPatient
+import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.DailyRecordOption
+import com.example.dialinkapp.data.Exchange
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
 import java.util.Date
@@ -114,7 +119,92 @@ internal class FirestoreRepo {
         collection.document(id).set(data + ("createdAt" to FieldValue.serverTimestamp())).await()
     }
 
-    // El paciente se identifica siempre con la sesión de Firebase Auth, nunca con el formulario
+    private data class Professional(val uid: String, val assignmentField: String)
+
+    private suspend fun verifiedProfessional(): Professional {
+        val uid = authenticatedUid()
+        val profile = checkNotNull(readServerProfile(uid))
+        check(profile["active"] == true && authenticatedUid() == uid)
+        val field = when (profile["role"]) {
+            "NURSE" -> "nurseId"
+            "NEPHROLOGIST" -> "nephrologistId"
+            else -> error("Se requiere un perfil profesional")
+        }
+        return Professional(uid, field)
+    }
+
+    // Las reglas comprueban la asignación vigente en cada consulta, incluso tras una reasignación.
+    private suspend fun Query.serverDocuments(uid: String): List<DocumentSnapshot> {
+        val result = get(Source.SERVER).await()
+        check(!result.metadata.isFromCache && !result.metadata.hasPendingWrites())
+        check(authenticatedUid() == uid)
+        return result.documents
+    }
+
+    suspend fun loadAssignedPatients(): List<AssignedPatient> {
+        val professional = verifiedProfessional()
+        return FirebaseFirestore.getInstance().collection("patients")
+            .whereEqualTo(professional.assignmentField, professional.uid)
+            .whereEqualTo("accountActivated", true)
+            .serverDocuments(professional.uid)
+            .map { document ->
+                AssignedPatient(
+                    id = document.id,
+                    uid = checkNotNull(document.getString("uid")),
+                    name = checkNotNull(document.getString("name")),
+                    surname = checkNotNull(document.getString("surname"))
+                )
+            }
+    }
+
+    private fun DocumentSnapshot.timeMillis(field: String): Long =
+        checkNotNull(getTimestamp(field)).toDate().time
+
+    suspend fun loadAssignedDailyRecords(patient: AssignedPatient): List<DailyRecord> {
+        val professional = verifiedProfessional()
+        return FirebaseFirestore.getInstance().collection("dailyRecords")
+            .ownedBy(Owner(patient.uid, patient.id))
+            .serverDocuments(professional.uid)
+            .map { document ->
+                DailyRecord(
+                    id = document.id,
+                    patientId = patient.id,
+                    patientUid = patient.uid,
+                    createdAtMillis = document.timeMillis("createdAt"),
+                    recordedAtMillis = document.timeMillis("recordedAt"),
+                    weightKg = checkNotNull(document.getDouble("weightKg")),
+                    systolic = checkNotNull(document.getLong("systolic")),
+                    diastolic = checkNotNull(document.getLong("diastolic")),
+                    orificeStatus = checkNotNull(document.getString("orificeStatus")),
+                    status = checkNotNull(document.getString("status")),
+                    notes = document.getString("notes")
+                )
+            }.sortedByDescending { it.recordedAtMillis }
+    }
+
+    suspend fun loadAssignedExchanges(record: DailyRecord): List<Exchange> {
+        val professional = verifiedProfessional()
+        return FirebaseFirestore.getInstance().collection("exchanges")
+            .ownedBy(Owner(record.patientUid, record.patientId))
+            .whereEqualTo("dailyRecordId", record.id)
+            .serverDocuments(professional.uid)
+            .map { document ->
+                Exchange(
+                    id = document.id,
+                    patientId = record.patientId,
+                    patientUid = record.patientUid,
+                    dailyRecordId = record.id,
+                    createdAtMillis = document.timeMillis("createdAt"),
+                    startedAtMillis = document.timeMillis("startedAt"),
+                    endedAtMillis = document.timeMillis("endedAt"),
+                    exchangeNumber = checkNotNull(document.getLong("exchangeNumber")),
+                    drainedVolumeMl = checkNotNull(document.getDouble("drainedVolumeMl")),
+                    appearance = checkNotNull(document.getString("appearance"))
+                )
+            }.sortedBy { it.startedAtMillis }
+    }
+
+    // La identidad procede siempre de la sesión de Firebase Auth, nunca del formulario.
     private fun authenticatedUid(): String =
         FirebaseAuth.getInstance().currentUser?.uid
             ?: throw IllegalStateException("No hay una sesión iniciada")

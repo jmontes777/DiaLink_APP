@@ -41,6 +41,15 @@ class AndroidPersistenceTest {
         compose.onNodeWithText(label).performScrollTo().performClick()
     }
 
+    private suspend fun expectDenied(action: suspend () -> Unit) {
+        try {
+            action()
+            error("Se permitió una operación ajena")
+        } catch (e: FirebaseFirestoreException) {
+            check(e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED)
+        }
+    }
+
     @Test
     fun patientJourney() {
         val args = InstrumentationRegistry.getArguments()
@@ -112,14 +121,6 @@ class AndroidPersistenceTest {
                 repo.saveExchange(exchange.id, daily.id, start, end, 1, 100.5, "CLEAR")
                 check(FirestoreRepo().loadDailyRecords().single() == daily)
                 check(readExchange().data == exchange.data)
-                suspend fun expectDenied(action: suspend () -> Unit) {
-                    try {
-                        action()
-                        error("Se permitió una operación ajena")
-                    } catch (e: FirebaseFirestoreException) {
-                        check(e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED)
-                    }
-                }
                 expectDenied { db.document("patients/patient002").get(Source.SERVER).await() }
                 expectDenied { db.document("dailyRecords/foreign").get(Source.SERVER).await() }
                 expectDenied { repo.saveExchange("denied", "foreign", start, end, 1, 100.5, "CLEAR") }
@@ -129,6 +130,32 @@ class AndroidPersistenceTest {
             compose.onNodeWithContentDescription("Cerrar sesión").performClick()
             waitFor("Iniciar sesión")
             check(auth.currentUser == null)
+
+            // Consultar lo que acaba de guardar el paciente, sin acceso administrativo.
+            runBlocking {
+                for (key in listOf("nurseEmail", "doctorEmail")) {
+                    auth.signInWithEmailAndPassword(
+                        checkNotNull(args.getString(key)), checkNotNull(args.getString("password"))
+                    ).await()
+                    val patient = repo.loadAssignedPatients().single()
+                    check(patient.id == "patient001" && patient.uid == uid)
+                    check(patient.name == "Paciente" && patient.surname == "Ficticio")
+                    val record = repo.loadAssignedDailyRecords(patient).single()
+                    check(record.id == daily.id && record.recordedAtMillis == daily.recordedAtMillis)
+                    check(record.patientUid == uid && record.patientId == patient.id)
+                    check(record.weightKg == 72.5 && record.systolic == 120L && record.diastolic == 80L)
+                    check(record.orificeStatus == "GOOD" && record.status == "PENDING" && record.notes == null)
+                    val exchange = repo.loadAssignedExchanges(record).single()
+                    check(exchange.dailyRecordId == record.id && exchange.patientUid == uid)
+                    check(exchange.patientId == patient.id && exchange.startedAtMillis <= exchange.endedAtMillis)
+                    check(exchange.exchangeNumber == 1L && exchange.drainedVolumeMl == 100.5)
+                    check(exchange.appearance == "CLEAR")
+                    val other = patient.copy(id = "patient002", uid = checkNotNull(args.getString("otherUid")))
+                    expectDenied { repo.loadAssignedDailyRecords(other) }
+                    expectDenied { repo.loadAssignedExchanges(record.copy(id = "foreign")) }
+                    auth.signOut()
+                }
+            }
         } finally {
             auth.signOut()
             runBlocking { db.terminate().await() }

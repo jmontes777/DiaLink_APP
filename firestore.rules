@@ -20,10 +20,28 @@ service cloud.firestore {
       return patient.uid == request.auth.uid && patient.accountActivated == true;
     }
 
-    // Los listados deben filtrar tanto por patientUid como por patientId.
+    // Los listados del paciente deben filtrar tanto por patientUid como por patientId.
     function owns(d) {
       return request.auth != null && d.patientUid == request.auth.uid
         && activeProfile(d.patientId) && validId(d.patientId) && activeFile(d.patientId);
+    }
+
+    // El listado profesional exige accountActivated y el campo de asignación de su rol.
+    function assignedProfessional(patient) {
+      let profile = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return profile.active == true && patient.accountActivated == true
+        && ((profile.role == 'NURSE' && patient.nurseId == request.auth.uid)
+          || (profile.role == 'NEPHROLOGIST' && patient.nephrologistId == request.auth.uid));
+    }
+
+    // La asignación vigente está en la ficha. Ambos identificadores deben corresponderle.
+    function assignedRecord(d) {
+      let patient = get(/databases/$(database)/documents/patients/$(d.patientId)).data;
+      return assignedProfessional(patient) && validId(patient.uid) && d.patientUid == patient.uid;
+    }
+
+    function professionalRead(d) {
+      return request.auth != null && validId(d.patientId) && assignedRecord(d);
     }
 
     function positiveNumber(value) {
@@ -73,19 +91,22 @@ service cloud.firestore {
     match /patients/{patientId} {
       allow get: if request.auth != null && activeProfile(patientId)
                  && resource.data.uid == request.auth.uid && resource.data.accountActivated == true;
-      allow list, write: if false;
+      allow get, list: if request.auth != null && assignedProfessional(resource.data);
+      allow write: if false;
     }
 
     // El paciente crea y lee solo sus registros. No puede modificarlos ni borrarlos,
     // así que tampoco puede cambiar "status" (lo hará enfermería en otra tarea).
     match /dailyRecords/{recordId} {
-      allow get, list: if owns(resource.data);
+      allow get, list: if owns(resource.data) || professionalRead(resource.data);
       allow create: if owns(request.resource.data) && validDailyRecord(request.resource.data);
       allow update, delete: if false;
     }
 
     match /exchanges/{exchangeId} {
-      allow get, list: if owns(resource.data);
+      allow get, list: if owns(resource.data)
+        || (professionalRead(resource.data) && validId(resource.data.dailyRecordId)
+          && samePatient(resource.data));
       allow create: if owns(request.resource.data) && validExchange(request.resource.data);
       allow update, delete: if false;
     }

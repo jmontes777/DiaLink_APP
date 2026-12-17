@@ -12,6 +12,19 @@ La memoria ya incluye introducción, estudio previo (planificación, Gantt, pres
 
 DiaLink es una única aplicación Android con identidad visual propia y los tres perfiles indicados abajo. Bonita BPM sirve de referencia del proceso asistencial. No se presupone integración técnica con Bonita ni existe integración real con los sistemas del SAS. Usar exclusivamente datos ficticios.
 
+### Decisiones de seguimiento del 14/12/2026
+
+Estos acuerdos prevalecen sobre la memoria preliminar y Moqups. Son decisiones para próximas tareas y su inclusión aquí no implica que estén implementadas.
+
+- Al guardar correctamente las constantes, abrir automáticamente el registro de líquidos pasando el `dailyRecordId` correspondiente. Mantener también el acceso independiente al registro de líquidos.
+- Al guardar correctamente un intercambio, volver al menú principal del paciente y mostrar una confirmación. Si falla cualquiera de los dos guardados, conservar los datos en el formulario y permanecer en él.
+- Miguel se encargará de la navegación del paciente, el historial y las mejoras de accesibilidad, con especial atención a los tamaños de letra. Incorporar imágenes útiles, sobre todo en guías y recursos educativos.
+- El nefrólogo podrá dar de alta al paciente y asignarle un enfermero. El paciente seguirá activando su cuenta con DNI/NIE, código y contraseña. El código será de un solo uso, tendrá una validez inicial de 48 horas y podrá regenerarse.
+- Tras el alta, mostrar una pantalla con el código, un botón para copiarlo y, si resulta técnicamente viable, otro para enviarlo por correo electrónico.
+- Será obligatoria una pantalla de registro para médicos y enfermeros mediante códigos individuales proporcionados por el hospital y vinculados a un rol autorizado. No usar códigos compartidos permanentes ni permitir elegir el rol.
+- Incorporar la verificación de correo electrónico o teléfono y estudiar la autenticación en dos factores.
+- No contratar servicios de pago ni activar Blaze sin autorización expresa.
+
 ## 2. Tecnología y estructura existente
 
 - Kotlin, Jetpack Compose, Material 3, Android Studio, Navigation Compose, ViewModel y Firebase Authentication / Cloud Firestore.
@@ -159,7 +172,7 @@ También se valorará el uso de componentes y funcionalidades no vistos en la as
 ### Aplicación en DiaLink
 
 - `LoginPage` para el acceso habitual.
-- `SignUpPage` para la activación clínica de cuentas previamente autorizadas, sin registro libre. Queda pendiente confirmar con la profesora si esta activación cumple el requisito académico de registro.
+- `SignUpPage` para la activación clínica del paciente y pantalla de registro profesional mediante código individual del hospital, sin registro libre.
 - Firebase Authentication para la gestión de usuarios.
 - Composables variados, como textos, botones e imágenes, con el sistema de diseño existente.
 - `NavigationBar` y `NavigationBarItem` para la barra de navegación adaptada a cada perfil.

@@ -31,6 +31,14 @@ const fileId = uid => 'file-' + uid;
 for (const [uid, profile] of Object.entries(profiles)) {
   if (uid !== 'unlinked') profile.patientId = fileId(uid);
 }
+// Los profesionales reales de la prueba no necesitan patientId en su perfil.
+profiles.nextNurse = { role: 'NURSE', active: true };
+profiles.nextDoctor = { role: 'NEPHROLOGIST', active: true };
+profiles.inactiveNurse = { role: 'NURSE', active: false };
+profiles.inactiveDoctor = { role: 'NEPHROLOGIST', active: false };
+profiles.invalidNurse = { role: 'NURSE', active: 'true' };
+profiles.noRole = { active: true };
+const team = { nurseId: 'nurse', nephrologistId: 'doctor' };
 
 const start = Timestamp.fromDate(new Date('2026-12-12T23:50:00+01:00'));
 const end = Timestamp.fromDate(new Date('2026-12-13T00:10:00+01:00'));
@@ -65,9 +73,12 @@ before(async () => {
     // Cada identidad tiene documentos propios para aislar los fallos de autorización.
     for (const uid of identities) {
       if (uid !== 'missing') {
+        // Bob tiene los UID cruzados para detectar autorizaciones por el campo del otro rol.
+        const assignments = uid === 'bob' ? { nurseId: 'doctor', nephrologistId: 'nurse' }
+          : ['alice', 'disabled'].includes(uid) ? team : {};
         batch.set(doc(db, 'patients', fileId(uid)), {
           uid: uid === 'foreign' ? 'bob' : uid,
-          accountActivated: uid !== 'disabled', nurseId: 'nurse', nephrologistId: 'doctor',
+          accountActivated: uid !== 'disabled', ...assignments,
         });
       }
       for (const path of Object.keys(records)) {
@@ -76,6 +87,9 @@ before(async () => {
     }
     batch.set(doc(db, 'dailyRecords', 'wrongUid'), { ...payload('dailyRecords', 'alice'), patientUid: 'bob' });
     batch.set(doc(db, 'dailyRecords', 'wrongFile'), { ...payload('dailyRecords', 'alice'), patientId: fileId('bob') });
+    for (const dailyRecordId of ['bob', 'absent', 'wrongUid', 'wrongFile']) {
+      batch.set(doc(db, 'exchanges', 'bad-' + dailyRecordId), { ...payload('exchanges', 'alice'), dailyRecordId });
+    }
     await batch.commit();
   });
   for (const uid of identities) {
@@ -269,4 +283,154 @@ test('Vincular varias constantes del mismo día y un intercambio que cruza media
   assert.equal((await getDocFromServer(exchange)).get('dailyRecordId'), second.id);
 });
 
-// Pendientes 30–34: consultas por asignación profesional en la próxima fase.
+// Consultas equivalentes a las de FirestoreRepo, siempre con las reglas habilitadas.
+function assignedPatients(db, field, uid) {
+  return query(collection(db, 'patients'), where(field, '==', uid), where('accountActivated', '==', true));
+}
+
+function clinicalQuery(db, path, uid, dailyRecordId = uid) {
+  const filters = [where('patientId', '==', fileId(uid)), where('patientUid', '==', uid)];
+  if (path === 'exchanges') filters.push(where('dailyRecordId', '==', dailyRecordId));
+  return query(collection(db, path), ...filters);
+}
+
+async function denyPatientAccess(db, uid) {
+  await denied(getDocFromServer(doc(db, 'patients', fileId(uid))));
+  for (const path of Object.keys(records)) {
+    await denied(getDocFromServer(doc(db, path, uid)));
+    await denied(getDocsFromServer(clinicalQuery(db, path, uid)));
+  }
+}
+
+// Solo la preparación y restauración de la asignación usan privilegios de administración.
+async function withAssignment(field, uid, checkAccess) {
+  const assign = value => environment.withSecurityRulesDisabled(context =>
+    updateDoc(doc(context.firestore(), 'patients', fileId('alice')), { [field]: value }));
+  await assign(uid);
+  try {
+    await checkAccess();
+  } finally {
+    await assign(team[field]);
+  }
+}
+
+for (const [uid, field, replacement] of [
+  ['nurse', 'nurseId', 'nextNurse'], ['doctor', 'nephrologistId', 'nextDoctor'],
+]) {
+  const otherField = field === 'nurseId' ? 'nephrologistId' : 'nurseId';
+
+  test(`30 · ${uid} · Obtener la ficha asignada y listar solo las activadas del equipo`, async () => {
+    const db = clients[uid];
+    const patient = await getDocFromServer(doc(db, 'patients', fileId('alice')));
+    assert.equal(patient.get(field), uid);
+    const result = await getDocsFromServer(assignedPatients(db, field, uid));
+    assert.deepEqual(result.docs.map(d => d.id), [patient.id]);
+  });
+
+  test(`30 · ${uid} · Denegar fichas y registros ajenos, sin activar o sin ficha`, async () => {
+    for (const patient of ['bob', 'disabled', 'missing']) await denyPatientAccess(clients[uid], patient);
+  });
+
+  test(`31 · ${uid} · Denegar listados generales, de otro profesional o por el otro rol`, async () => {
+    const db = clients[uid];
+    const patients = collection(db, 'patients');
+    await denied(getDocsFromServer(patients));
+    await denied(getDocsFromServer(query(patients, where('accountActivated', '==', true))));
+    await denied(getDocsFromServer(query(patients, where(field, '==', uid))));
+    await denied(getDocsFromServer(assignedPatients(db, field, replacement)));
+    await denied(getDocsFromServer(assignedPatients(db, otherField, uid)));
+    await denied(getDocsFromServer(collection(db, 'users')));
+    await denied(getDocFromServer(doc(db, 'users', 'alice')));
+  });
+
+  for (const path of Object.keys(records)) {
+    test(`31 · ${uid} · Consultar ${path} del paciente asignado por ID y con filtros`, async () => {
+      const db = clients[uid];
+      const direct = await getDocFromServer(doc(db, path, 'alice'));
+      assert.equal(direct.get('patientUid'), 'alice');
+      const result = await getDocsFromServer(clinicalQuery(db, path, 'alice'));
+      assert.ok(result.docs.some(d => d.id === direct.id));
+      for (const item of result.docs) {
+        assert.equal(item.get('patientId'), fileId('alice'));
+        assert.equal(item.get('patientUid'), 'alice');
+        if (path === 'exchanges') assert.equal(item.get('dailyRecordId'), 'alice');
+      }
+    });
+
+    test(`31 · ${uid} · Denegar consultas de ${path} sin todos los filtros`, async () => {
+      const all = collection(clients[uid], path);
+      const filters = [where('patientId', '==', fileId('alice')), where('patientUid', '==', 'alice')];
+      if (path === 'exchanges') filters.push(where('dailyRecordId', '==', 'alice'));
+      await denied(getDocsFromServer(all));
+      for (const omitted of filters) {
+        await denied(getDocsFromServer(query(all, ...filters.filter(f => f !== omitted))));
+      }
+      await denied(getDocsFromServer(query(all, where('patientId', 'in', [fileId('alice'), fileId('bob')]),
+        where('patientUid', '==', 'alice'))));
+    });
+
+    test(`34 · ${uid} · Denegar creación como paciente, modificación y borrado en ${path}`, async () => {
+      const db = clients[uid];
+      const record = doc(db, path, 'alice');
+      await denied(addDoc(collection(db, path), payload(path, 'alice')));
+      await denied(updateDoc(record, path === 'dailyRecords' ? { status: 'APPROVED' } : { exchangeNumber: 2 }));
+      await denied(deleteDoc(record));
+    });
+  }
+
+  test(`31 · ${uid} · Denegar vínculos incoherentes y registros diarios inexistentes`, async () => {
+    const db = clients[uid];
+    for (const id of ['wrongUid', 'wrongFile']) await denied(getDocFromServer(doc(db, 'dailyRecords', id)));
+    for (const id of ['bob', 'absent', 'wrongUid', 'wrongFile']) {
+      await denied(getDocFromServer(doc(db, 'exchanges', 'bad-' + id)));
+      await denied(getDocsFromServer(clinicalQuery(db, 'exchanges', 'alice', id)));
+    }
+  });
+
+  test(`33 · ${uid} · Reasignar revoca el acceso anterior y conserva el del otro rol y el paciente`, async () => {
+    const db = clients[uid];
+    const list = assignedPatients(db, field, uid);
+    assert.equal((await getDocsFromServer(list)).size, 1);
+    await withAssignment(field, replacement, async () => {
+      assert.ok((await getDocsFromServer(list)).empty);
+      await denyPatientAccess(db, 'alice');
+      const next = clients[replacement];
+      assert.equal((await getDocsFromServer(assignedPatients(next, field, replacement))).size, 1);
+      for (const reader of [next, clients[team[otherField]], clients.alice]) {
+        assert.equal((await getDocFromServer(doc(reader, 'patients', fileId('alice')))).get(field), replacement);
+        for (const path of Object.keys(records)) {
+          assert.ok(!(await getDocsFromServer(clinicalQuery(reader, path, 'alice'))).empty);
+        }
+      }
+    });
+  });
+
+  test(`34 · ${uid} · Denegar cambios de rol, ficha y equipo, incluso la autoasignación`, async () => {
+    const db = clients[uid];
+    await denied(updateDoc(doc(db, 'users', uid), { role: 'PATIENT' }));
+    await denied(updateDoc(doc(db, 'patients', fileId('bob')), { [field]: uid }));
+    const patient = doc(db, 'patients', fileId('alice'));
+    await denied(updateDoc(patient, { [field]: replacement }));
+    await denied(updateDoc(patient, { uid }));
+    await denied(deleteDoc(patient));
+    await denied(setDoc(doc(db, 'patients', 'new'), { uid: 'alice', accountActivated: true, ...team }));
+  });
+}
+
+for (const [uid, field] of [
+  ['inactiveNurse', 'nurseId'], ['inactiveDoctor', 'nephrologistId'], ['invalidNurse', 'nurseId'],
+  ['noProfile', 'nurseId'], ['noRole', 'nephrologistId'], ['wrongRole', 'nurseId'], ['bob', 'nurseId'],
+]) {
+  test(`32 · ${uid} · La asignación sin perfil profesional activo y válido no autoriza lecturas`, async () => {
+    await withAssignment(field, uid, async () => {
+      const db = clients[uid];
+      await denied(getDocsFromServer(assignedPatients(db, field, uid)));
+      await denyPatientAccess(db, 'alice');
+    });
+  });
+}
+
+test('32 · Denegar consultas profesionales sin sesión, aunque se conozcan los filtros', async () => {
+  await denied(getDocsFromServer(assignedPatients(clients.guest, 'nurseId', team.nurseId)));
+  await denyPatientAccess(clients.guest, 'alice');
+});
