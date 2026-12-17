@@ -158,9 +158,9 @@ class RecordLiquidViewModel internal constructor(
         }
     }
 
-    // Al editar un campo se permite un nuevo envío, salvo si hay uno en curso
+    // Un guardado confirmado es definitivo para este formulario.
     fun onFormEdited() {
-        if (_saveState.value != SaveState.Saving) {
+        if (_saveState.value is SaveState.Error) {
             pending = null
             _saveState.value = SaveState.Idle
         }

@@ -2,6 +2,7 @@ package com.example.dialinkapp.screens.patient
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,11 +20,11 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
@@ -54,11 +55,22 @@ fun RecordVitalSignsScreen(
     val errors by viewModel.errors.observeAsState(VitalSignsErrors())
     val saveState by viewModel.saveState.observeAsState(SaveState.Idle)
 
+    // Solo se avanza tras la confirmación y mientras siga abierto este formulario.
+    LaunchedEffect(saveState) {
+        val saved = saveState as? SaveState.Saved ?: return@LaunchedEffect
+        if (navController.currentDestination?.route == "RecordVitalSigns") {
+            navController.navigate("RecordLiquid?dailyRecordId=${saved.id}") {
+                popUpTo(PATIENT_HOME_ROUTE)
+                launchSingleTop = true
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             PatientSubScreenTopBar(
                 title = "Registro de constantes",
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack(PATIENT_HOME_ROUTE, inclusive = false) }
             )
         },
         containerColor = MaterialTheme.colorScheme.background
@@ -68,11 +80,6 @@ fun RecordVitalSignsScreen(
             saveState = saveState,
             onEdit = viewModel::onFormEdited,
             onSave = viewModel::save,
-            onRegisterLiquid = { id ->
-                navController.navigate("RecordLiquid?dailyRecordId=$id") {
-                    popUpTo(PATIENT_HOME_ROUTE)
-                }
-            },
             modifier = Modifier
                 .padding(paddingValues)
                 .consumeWindowInsets(paddingValues)
@@ -87,7 +94,6 @@ fun RecordVitalSignsContent(
     saveState: SaveState,
     onEdit: () -> Unit,
     onSave: (String, String, String, OrificeStatus?, String) -> Unit,
-    onRegisterLiquid: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     // rememberSaveable conserva lo escrito al girar la pantalla
@@ -97,7 +103,7 @@ fun RecordVitalSignsContent(
     var orifice by rememberSaveable { mutableStateOf<OrificeStatus?>(null) }
     var notes by rememberSaveable { mutableStateOf("") }
     // Mientras se guarda no se editan los campos
-    val editable = saveState != SaveState.Saving
+    val editable = saveState != SaveState.Saving && saveState !is SaveState.Saved
     val submit = { onSave(weight, systolic, diastolic, orifice, notes) }
 
     Column(
@@ -141,7 +147,8 @@ fun RecordVitalSignsContent(
         FormSectionTitle("Estado del orificio de salida")
         OrificeSelector(
             selected = orifice,
-            onSelect = { if (editable) { orifice = it; onEdit() } }
+            enabled = editable,
+            onSelect = { orifice = it; onEdit() }
         )
         errors.orifice?.let { FormErrorText(it) }
 
@@ -158,41 +165,28 @@ fun RecordVitalSignsContent(
         )
 
         Spacer(modifier = Modifier.size(Dimensions.spacingSmall))
-        SaveRecordButton(saveState = saveState, onClick = submit)
+        SaveRecordButton("Guardar constantes", saveState, onClick = submit)
         SaveStatusMessage(saveState = saveState, onRetry = submit)
-        if (saveState is SaveState.Saved) {
-            OutlinedButton(
-                onClick = { onRegisterLiquid(saveState.id) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight),
-                shape = MaterialTheme.shapes.medium
-            ) {
-                Text("Registrar líquido con estas constantes")
-            }
-        }
     }
 }
 
 // Botonera Bien / Medio / Mal: cada opción lleva texto y marca, no solo color
 @Composable
-private fun OrificeSelector(selected: OrificeStatus?, onSelect: (OrificeStatus) -> Unit) {
+private fun OrificeSelector(selected: OrificeStatus?, enabled: Boolean, onSelect: (OrificeStatus) -> Unit) {
     val options = OrificeStatus.entries
-    // Con letra muy grande las opciones se apilan para no cortar el texto
-    if (LocalDensity.current.fontScale > 1.3f) {
-        Column(
-            modifier = Modifier.selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)
-        ) {
-            options.forEach { option ->
-                OrificeOption(option, option == selected, { onSelect(option) }, Modifier.fillMaxWidth())
+    // Se mide el hueco disponible para las tres opciones, incluida la marca de selección.
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        if (maxWidth < 320.dp * LocalDensity.current.fontScale) {
+            Column(verticalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)) {
+                options.forEach { option ->
+                    OrificeOption(option, option == selected, enabled, { onSelect(option) }, Modifier.fillMaxWidth())
+                }
             }
-        }
-    } else {
-        Row(
-            modifier = Modifier.selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)
-        ) {
-            options.forEach { option ->
-                OrificeOption(option, option == selected, { onSelect(option) }, Modifier.weight(1f))
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)) {
+                options.forEach { option ->
+                    OrificeOption(option, option == selected, enabled, { onSelect(option) }, Modifier.weight(1f))
+                }
             }
         }
     }
@@ -202,6 +196,7 @@ private fun OrificeSelector(selected: OrificeStatus?, onSelect: (OrificeStatus) 
 private fun OrificeOption(
     option: OrificeStatus,
     isSelected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -214,7 +209,7 @@ private fun OrificeOption(
     Surface(
         modifier = modifier
             .heightIn(min = Dimensions.buttonHeight)
-            .selectable(selected = isSelected, onClick = onClick, role = Role.RadioButton),
+            .selectable(selected = isSelected, enabled = enabled, onClick = onClick, role = Role.RadioButton),
         shape = MaterialTheme.shapes.medium,
         color = if (isSelected) container else MaterialTheme.colorScheme.surfaceContainerLowest,
         contentColor = if (isSelected) content else MaterialTheme.colorScheme.onSurface,
@@ -238,7 +233,7 @@ private fun OrificeOption(
             }
             Text(
                 text = option.label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                 color = Color.Unspecified
             )
@@ -255,8 +250,7 @@ private fun RecordVitalSignsPreview() {
             errors = VitalSignsErrors(weight = "Introduce tu peso"),
             saveState = SaveState.Error(SAVE_ERROR_MESSAGE),
             onEdit = {},
-            onSave = { _, _, _, _, _ -> },
-            onRegisterLiquid = {}
+            onSave = { _, _, _, _, _ -> }
         )
     }
 }

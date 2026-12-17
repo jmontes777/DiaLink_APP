@@ -106,16 +106,15 @@ class PatientRecordSaveTest {
     }
 
     @Test
-    fun editingAfterSavingAllowsANewRecord() {
+    fun lateEditCannotResubmitConfirmedRecord() {
         val ids = mutableListOf<String>()
         val model = RecordVitalSignsViewModel(testScope) { ids += it.id }
 
         model.save("72", "120", "80", OrificeStatus.GOOD, "")
         model.onFormEdited()
-        assertEquals(SaveState.Idle, model.saveState.value)
+        assertEquals(SaveState.Saved(ids.single()), model.saveState.value)
         model.save("73", "120", "80", OrificeStatus.GOOD, "")
-        assertEquals(2, ids.size)
-        assertEquals(2, ids.distinct().size)
+        assertEquals(1, ids.size)
     }
 
     private val options = listOf(DailyRecordOption("first", 1L), DailyRecordOption("second", 2L))
@@ -185,6 +184,7 @@ class PatientRecordSaveTest {
         submit()
         assertEquals(SaveState.Saving, model.saveState.value)
         confirmation.complete(Unit)
+        model.onFormEdited()
         submit()
         assertEquals(2, attempts.size)
         assertEquals(attempts.first(), attempts.last())

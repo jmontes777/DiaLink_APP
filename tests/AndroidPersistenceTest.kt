@@ -89,10 +89,9 @@ class AndroidPersistenceTest {
             fields[1].performScrollTo().performTextInput("120")
             fields[2].performScrollTo().performTextInput("80")
             click("Bien")
-            click("Guardar registro diario")
-            waitFor("Registrar líquido con estas constantes")
+            click("Guardar constantes")
+            waitFor("Constantes guardadas.")
             val daily = runBlocking { repo.loadDailyRecords().single() }
-            click("Registrar líquido con estas constantes")
             waitFor("Hora de inicio")
             for (label in listOf("inicio", "fin")) {
                 click("Hora de $label · Seleccionar hora")
@@ -103,8 +102,9 @@ class AndroidPersistenceTest {
             compose.onNodeWithText("Volumen").performScrollTo().performTextInput("100,5")
             click("Aspecto")
             compose.onNodeWithText("Claro").performClick()
-            click("Guardar registro diario")
-            waitFor("Registro guardado.")
+            click("Guardar intercambio")
+            waitFor("Intercambio guardado.")
+            waitFor("Panel de Paciente")
 
             runBlocking {
                 suspend fun readExchange() = db.collection("exchanges")
@@ -125,6 +125,13 @@ class AndroidPersistenceTest {
                 expectDenied { db.document("dailyRecords/foreign").get(Source.SERVER).await() }
                 expectDenied { repo.saveExchange("denied", "foreign", start, end, 1, 100.5, "CLEAR") }
             }
+            // Desde el acceso independiente se eligen las constantes de forma manual.
+            click("Registrar líquido")
+            waitFor("Fecha y hora")
+            compose.onNodeWithText("Horario del intercambio").assertDoesNotExist()
+            click("Fecha y hora")
+            compose.onNodeWithText(" · 1", substring = true).performClick()
+            waitFor("Hora de inicio")
             compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
             waitFor("Panel de Paciente")
             compose.onNodeWithContentDescription("Cerrar sesión").performClick()

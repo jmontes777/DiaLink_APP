@@ -20,13 +20,13 @@ import com.example.dialinkapp.screens.patient.ChatScreen
 import com.example.dialinkapp.screens.patient.GuideScreen
 import com.example.dialinkapp.screens.patient.HistoryScreen
 import com.example.dialinkapp.screens.patient.HomePatient
+import com.example.dialinkapp.screens.patient.PATIENT_HOME_ROUTE
 import com.example.dialinkapp.screens.patient.PrescriptionScreen
 import com.example.dialinkapp.screens.patient.RecordLiquidScreen
 import com.example.dialinkapp.screens.patient.RecordVitalSignsScreen
 
 private const val LOGIN = "Login"
 private const val ACTIVATION = "SignUpPage"
-private const val HOME_PATIENT = "HomePatient"
 private const val HOME_NURSE = "HomeNurse"
 private const val HOME_DOCTOR = "HomeDoctor"
 
@@ -37,7 +37,7 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
     val role = session?.role
     val startDestination = when (role) {
         null -> LOGIN
-        UserRole.PATIENT -> HOME_PATIENT
+        UserRole.PATIENT -> PATIENT_HOME_ROUTE
         UserRole.NURSE -> HOME_NURSE
         UserRole.NEPHROLOGIST -> HOME_DOCTOR
     }
@@ -62,7 +62,9 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                     }
                 }
                 UserRole.PATIENT -> {
-                    composable(HOME_PATIENT) { HomePatient(navController, authViewModel::signOut) }
+                    composable(PATIENT_HOME_ROUTE) { entry ->
+                        HomePatient(navController, authViewModel::signOut, entry.savedStateHandle)
+                    }
                     composable("RecordVitalSigns") { RecordVitalSignsScreen(navController) }
                     composable(
                         "RecordLiquid?dailyRecordId={dailyRecordId}",

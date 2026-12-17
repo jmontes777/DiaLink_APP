@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -30,14 +31,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
 import androidx.navigation.NavHostController
 import com.example.dialinkapp.R
 import com.example.dialinkapp.ui.theme.AppTheme
@@ -62,36 +68,52 @@ private val patientOptions = listOf(
 
 // Altura mínima de los botones de la cuadrícula; crecen si el texto lo necesita
 private val optionMinHeight = 120.dp
+internal const val EXCHANGE_SAVED = "exchangeSaved"
+
+@Composable
+private fun useSingleColumn(): Boolean =
+    LocalWindowInfo.current.containerDpSize.width < 360.dp * LocalDensity.current.fontScale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomePatient(navController: NavHostController, onSignOut: () -> Unit) {
+fun HomePatient(navController: NavHostController, onSignOut: () -> Unit, savedState: SavedStateHandle) {
+    val exchangeSaved by savedState.getLiveData(EXCHANGE_SAVED, false).observeAsState(false)
+    fun openOption(route: String) {
+        if (navController.currentDestination?.route != PATIENT_HOME_ROUTE) return
+        savedState[EXCHANGE_SAVED] = false
+        navController.navigate(route) { launchSingleTop = true }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
-                        // El nombre del paciente se mostrará cuando AuthViewModel exponga el perfil
-                        Text(
-                            text = "¡Hola!",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                        if (!useSingleColumn()) {
+                            Text(
+                                text = "¡Hola!",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         Text(
                             text = "Panel de Paciente",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
                 actions = {
-                    IconButton(onClick = { navController.navigate(PATIENT_CHAT_ROUTE) }) {
+                    IconButton(
+                        onClick = { openOption(PATIENT_CHAT_ROUTE) },
+                        modifier = Modifier.size(Dimensions.minTouchTarget)
+                    ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_chat_info),
                             contentDescription = "Abrir chat con enfermería"
                         )
                     }
-                    IconButton(onClick = onSignOut) {
+                    IconButton(onClick = onSignOut, modifier = Modifier.size(Dimensions.minTouchTarget)) {
                         Icon(
                             painter = painterResource(R.drawable.ic_logout),
                             contentDescription = "Cerrar sesión"
@@ -105,14 +127,15 @@ fun HomePatient(navController: NavHostController, onSignOut: () -> Unit) {
             )
         },
         bottomBar = {
-            PatientBottomBar(navController = navController, currentRoute = PATIENT_HOME_ROUTE)
+            PatientBottomBar(navController, PATIENT_HOME_ROUTE, onNavigate = ::openOption)
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         // La próxima cita queda pendiente hasta que exista su modelo en Firestore
         HomePatientContent(
             nextAppointment = null,
-            onOptionClick = { route -> navController.navigate(route) },
+            onOptionClick = ::openOption,
+            exchangeSaved = exchangeSaved,
             modifier = Modifier.padding(paddingValues)
         )
     }
@@ -123,18 +146,29 @@ fun HomePatient(navController: NavHostController, onSignOut: () -> Unit) {
 fun HomePatientContent(
     nextAppointment: String?,
     onOptionClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    exchangeSaved: Boolean = false
 ) {
-    // Con letra muy grande se pasa a una columna para no partir palabras
-    val columns = if (LocalDensity.current.fontScale > 1.3f) 1 else 2
+    val columns = if (useSingleColumn()) 1 else 2
+    val grid = rememberLazyGridState()
+    // El paciente puede haber abierto el formulario desde una posición desplazada.
+    LaunchedEffect(exchangeSaved) {
+        if (exchangeSaved) grid.scrollToItem(0)
+    }
 
     LazyVerticalGrid(
+        state = grid,
         columns = GridCells.Fixed(columns),
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(Dimensions.screenPadding),
         horizontalArrangement = Arrangement.spacedBy(Dimensions.spacingMedium),
         verticalArrangement = Arrangement.spacedBy(Dimensions.spacingMedium)
     ) {
+        if (exchangeSaved) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                SaveConfirmation("Intercambio guardado. Queda pendiente de revisión por enfermería.")
+            }
+        }
         item(span = { GridItemSpan(maxLineSpan) }) {
             NextAppointmentCard(nextAppointment = nextAppointment)
         }
@@ -173,7 +207,7 @@ private fun NextAppointmentCard(nextAppointment: String?) {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = nextAppointment ?: "Las citas aún no están disponibles en la aplicación",
+                    text = nextAppointment ?: "Aún no disponible en la app",
                     style = MaterialTheme.typography.bodyLarge
                 )
             }
@@ -245,11 +279,11 @@ private fun IncidentButton() {
                 modifier = Modifier.size(Dimensions.iconMedium)
             )
             Spacer(modifier = Modifier.width(Dimensions.spacingSmall))
-            Text(text = "Notificar incidencia", style = MaterialTheme.typography.labelLarge)
+            Text(text = "Notificar incidencia", style = MaterialTheme.typography.titleMedium)
         }
         Text(
             text = "Disponible próximamente",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = Dimensions.spacingExtraSmall)
         )

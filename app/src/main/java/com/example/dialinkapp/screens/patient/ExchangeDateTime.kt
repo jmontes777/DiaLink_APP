@@ -70,7 +70,7 @@ internal fun FormAction(label: String, enabled: Boolean = true, onClick: () -> U
         enabled = enabled,
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)
-    ) { Text(label) }
+    ) { Text(label, style = MaterialTheme.typography.titleMedium) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

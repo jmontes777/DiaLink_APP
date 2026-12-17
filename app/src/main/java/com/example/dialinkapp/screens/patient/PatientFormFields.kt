@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -25,6 +27,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -48,10 +52,10 @@ import com.example.dialinkapp.ui.theme.StatusColors
 fun FormSectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        style = MaterialTheme.typography.titleMedium,
+        style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier
+        modifier = modifier.semantics { heading() }
     )
 }
 
@@ -72,10 +76,10 @@ fun FormTextField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
-        suffix = unit?.let { { Text(it) } },
+        label = { Text(label, style = MaterialTheme.typography.bodyMedium) },
+        suffix = unit?.let { { Text(it, style = MaterialTheme.typography.bodyLarge) } },
         isError = error != null,
-        supportingText = error?.let { { Text(it) } },
+        supportingText = error?.let { { FormErrorText(it) } },
         singleLine = singleLine,
         minLines = minLines,
         enabled = enabled,
@@ -113,11 +117,11 @@ fun <T> FormDropdownField(
             onValueChange = {},
             readOnly = true,
             enabled = enabled,
-            label = { Text(label) },
-            placeholder = { Text("Selecciona una opción") },
+            label = { Text(label, style = MaterialTheme.typography.bodyMedium) },
+            placeholder = { Text("Selecciona una opción", style = MaterialTheme.typography.bodyLarge) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             isError = error != null,
-            supportingText = error?.let { { Text(it) } },
+            supportingText = error?.let { { FormErrorText(it) } },
             shape = MaterialTheme.shapes.small,
             modifier = Modifier
                 .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled)
@@ -146,7 +150,10 @@ fun <T> FormDropdownField(
 // Mensaje de error con icono y texto, no solo color
 @Composable
 fun FormErrorText(text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Icon(
             painter = painterResource(R.drawable.ic_warning),
             contentDescription = null,
@@ -156,7 +163,7 @@ fun FormErrorText(text: String) {
         Spacer(modifier = Modifier.width(Dimensions.spacingSmall))
         Text(
             text = text,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.error
         )
     }
@@ -164,7 +171,7 @@ fun FormErrorText(text: String) {
 
 // Botón de guardado: se desactiva mientras guarda o tras guardar, para evitar duplicados
 @Composable
-fun SaveRecordButton(saveState: SaveState, onClick: () -> Unit) {
+fun SaveRecordButton(label: String, saveState: SaveState, onClick: () -> Unit) {
     val isSaving = saveState == SaveState.Saving
     Button(
         onClick = onClick,
@@ -193,8 +200,8 @@ fun SaveRecordButton(saveState: SaveState, onClick: () -> Unit) {
         }
         Spacer(modifier = Modifier.width(Dimensions.spacingSmall))
         Text(
-            text = if (isSaving) "Guardando…" else "Guardar registro diario",
-            style = MaterialTheme.typography.labelLarge
+            text = if (isSaving) "Guardando…" else label,
+            style = MaterialTheme.typography.titleMedium
         )
     }
 }
@@ -209,13 +216,6 @@ fun SaveStatusMessage(saveState: SaveState, onRetry: () -> Unit) {
             container = StatusColors.pendingContainer,
             content = StatusColors.onPendingContainer
         )
-        is SaveState.Saved -> StatusMessage(
-            iconRes = R.drawable.ic_check_circle,
-            // Guardado no implica normalidad clínica: queda pendiente de revisión
-            text = "Registro guardado. Queda pendiente de revisión por enfermería.",
-            container = StatusColors.successContainer,
-            content = StatusColors.onSuccessContainer
-        )
         is SaveState.Error -> StatusMessage(
             iconRes = R.drawable.ic_warning,
             text = saveState.message,
@@ -228,6 +228,16 @@ fun SaveStatusMessage(saveState: SaveState, onRetry: () -> Unit) {
 }
 
 @Composable
+internal fun SaveConfirmation(text: String) {
+    StatusMessage(
+        iconRes = R.drawable.ic_check_circle,
+        text = text,
+        container = StatusColors.successContainer,
+        content = StatusColors.onSuccessContainer
+    )
+}
+
+@Composable
 private fun StatusMessage(
     iconRes: Int,
     text: String,
@@ -235,10 +245,16 @@ private fun StatusMessage(
     content: Color,
     onRetry: (() -> Unit)? = null
 ) {
+    val message = remember { BringIntoViewRequester() }
+    // El resultado puede quedar por debajo del botón al usar letra grande.
+    LaunchedEffect(text) {
+        if (onRetry != null) message.bringIntoView()
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .bringIntoViewRequester(message)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         shape = MaterialTheme.shapes.small,
         color = container,
         contentColor = content
@@ -254,7 +270,7 @@ private fun StatusMessage(
                     modifier = Modifier.size(Dimensions.iconMedium)
                 )
                 Spacer(modifier = Modifier.width(Dimensions.spacingSmall))
-                Text(text = text, style = MaterialTheme.typography.bodyMedium)
+                Text(text = text, style = MaterialTheme.typography.bodyLarge)
             }
             if (onRetry != null) {
                 OutlinedButton(
@@ -263,7 +279,7 @@ private fun StatusMessage(
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = content)
                 ) {
-                    Text(text = "Reintentar", style = MaterialTheme.typography.labelLarge)
+                    Text(text = "Reintentar", style = MaterialTheme.typography.titleMedium)
                 }
             }
         }

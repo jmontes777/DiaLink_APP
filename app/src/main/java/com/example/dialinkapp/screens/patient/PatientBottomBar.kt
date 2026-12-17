@@ -4,14 +4,17 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.example.dialinkapp.R
 
@@ -23,7 +26,11 @@ const val PATIENT_CHAT_ROUTE = "Chat"
 
 // Barra de navegación inferior común a las pantallas principales del paciente
 @Composable
-fun PatientBottomBar(navController: NavHostController, currentRoute: String) {
+fun PatientBottomBar(
+    navController: NavHostController,
+    currentRoute: String,
+    onNavigate: (String) -> Unit = { navigateFromBar(navController, it) }
+) {
     NavigationBar {
         PatientBarItem(
             label = "Inicio",
@@ -31,28 +38,28 @@ fun PatientBottomBar(navController: NavHostController, currentRoute: String) {
             icon = rememberVectorPainter(Icons.Rounded.Home),
             route = PATIENT_HOME_ROUTE,
             currentRoute = currentRoute,
-            navController = navController
+            onNavigate = onNavigate
         )
         PatientBarItem(
             label = "Historial",
             icon = painterResource(R.drawable.ic_monitoring),
             route = PATIENT_HISTORY_ROUTE,
             currentRoute = currentRoute,
-            navController = navController
+            onNavigate = onNavigate
         )
         PatientBarItem(
             label = "Guías",
             icon = painterResource(R.drawable.ic_menu_book),
             route = PATIENT_GUIDE_ROUTE,
             currentRoute = currentRoute,
-            navController = navController
+            onNavigate = onNavigate
         )
         PatientBarItem(
             label = "Chat",
             icon = painterResource(R.drawable.ic_chat_info),
             route = PATIENT_CHAT_ROUTE,
             currentRoute = currentRoute,
-            navController = navController
+            onNavigate = onNavigate
         )
     }
 }
@@ -63,18 +70,21 @@ private fun RowScope.PatientBarItem(
     icon: Painter,
     route: String,
     currentRoute: String,
-    navController: NavHostController
+    onNavigate: (String) -> Unit
 ) {
+    // Si las cuatro etiquetas no caben, cada icono conserva su nombre para TalkBack.
+    val showLabel = LocalWindowInfo.current.containerDpSize.width >= 300.dp * LocalDensity.current.fontScale
     NavigationBarItem(
         selected = route == currentRoute,
         onClick = {
             if (route != currentRoute) {
-                navigateFromBar(navController, route)
+                onNavigate(route)
             }
         },
-        // El icono es decorativo: la etiqueta ya describe el destino
-        icon = { Icon(painter = icon, contentDescription = null) },
-        label = { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        icon = { Icon(painter = icon, contentDescription = if (showLabel) null else label) },
+        label = if (showLabel) {
+            { Text(text = label, style = MaterialTheme.typography.labelMedium) }
+        } else null
     )
 }
 

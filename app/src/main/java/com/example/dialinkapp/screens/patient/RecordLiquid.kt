@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
@@ -38,11 +39,21 @@ fun RecordLiquidScreen(
     val errors by viewModel.errors.observeAsState(LiquidErrors())
     val saveState by viewModel.saveState.observeAsState(SaveState.Idle)
 
+    LaunchedEffect(saveState) {
+        if (saveState is SaveState.Saved) {
+            val home = navController.previousBackStackEntry
+            if (home?.destination?.route == PATIENT_HOME_ROUTE) {
+                home.savedStateHandle[EXCHANGE_SAVED] = true
+                navController.popBackStack(PATIENT_HOME_ROUTE, inclusive = false)
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             PatientSubScreenTopBar(
                 title = "Registro de líquido",
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack(PATIENT_HOME_ROUTE, inclusive = false) }
             )
         },
         containerColor = MaterialTheme.colorScheme.background
@@ -52,7 +63,9 @@ fun RecordLiquidScreen(
             initialRecordId = initialRecordId,
             onReload = viewModel::reload,
             onRegisterVitals = {
-                navController.navigate("RecordVitalSigns") { popUpTo(PATIENT_HOME_ROUTE) }
+                if (navController.currentDestination?.route != "RecordVitalSigns") {
+                    navController.navigate("RecordVitalSigns") { popUpTo(PATIENT_HOME_ROUTE) }
+                }
             },
             errors = errors,
             saveState = saveState,
@@ -83,7 +96,7 @@ fun RecordLiquidContent(
     var amount by rememberSaveable { mutableStateOf("") }
     var appearance by rememberSaveable { mutableStateOf<LiquidAppearance?>(null) }
     // Mientras se guarda no se editan los campos
-    val editable = saveState != SaveState.Saving
+    val editable = saveState != SaveState.Saving && saveState !is SaveState.Saved
     var selectedId by rememberSaveable(initialRecordId) { mutableStateOf(initialRecordId) }
 
     Column(
@@ -93,6 +106,9 @@ fun RecordLiquidContent(
             .padding(Dimensions.screenPadding),
         verticalArrangement = Arrangement.spacedBy(Dimensions.spacingMedium)
     ) {
+        if (initialRecordId != null) {
+            SaveConfirmation("Constantes guardadas. Puedes volver al inicio.")
+        }
         FormSectionTitle("Registro de constantes")
         when (records) {
             RecordListState.Loading -> {
@@ -108,6 +124,11 @@ fun RecordLiquidContent(
         }
         val options = records.records
         val selected = options.find { it.id == selectedId }
+        if (selectedId != null && selected == null) {
+            FormErrorText("No se encuentran las constantes seleccionadas. Actualiza la lista.")
+            FormAction("Actualizar registros", onClick = onReload)
+            return@Column
+        }
         if (options.isEmpty()) {
             Text("Todavía no hay constantes confirmadas. Regístralas antes de guardar el intercambio.")
             FormAction("Registrar constantes", onClick = onRegisterVitals)
@@ -115,7 +136,7 @@ fun RecordLiquidContent(
             return@Column
         }
         FormDropdownField(
-            label = "Constantes de la jornada",
+            label = "Fecha y hora",
             options = options,
             selected = selected,
             optionLabel = { recordLabel(it.recordedAtMillis) + " · " + (options.indexOf(it) + 1) },
@@ -180,7 +201,7 @@ fun RecordLiquidContent(
         )
 
         Spacer(modifier = Modifier.size(Dimensions.spacingSmall))
-        SaveRecordButton(saveState = saveState, onClick = submit)
+        SaveRecordButton("Guardar intercambio", saveState, onClick = submit)
         SaveStatusMessage(saveState = saveState, onRetry = submit)
     }
 }
