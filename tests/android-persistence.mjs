@@ -45,6 +45,7 @@ const doctor = await account();
 const teamNurse = await account();
 const emptyNurse = await account();
 const inactiveNurse = await account();
+const recordsOnly = process.env.DIALINK_RECORDS_ONLY === '1';
 const env = await initializeTestEnvironment({ projectId, firestore: { host: '127.0.0.1', port: 8080 } });
 try {
   await env.withSecurityRulesDisabled(async context => {
@@ -62,9 +63,28 @@ try {
       ['DL-003', 'Carmen', 'Molina Pérez', true],
       ['DL-004', 'Cuenta', 'Sin activar', false],
     ]) {
+      const uid = randomUUID();
       batch.set(doc(db, 'patients', id), {
-        uid: randomUUID(), name, surname, nurseId: teamNurse.uid, accountActivated,
+        uid, name, surname, nurseId: teamNurse.uid, accountActivated,
       });
+      if (recordsOnly && id === 'DL-003') {
+        const owner = { patientId: id, patientUid: uid };
+        for (const [index, dailyRecordId] of ['first', 'second', 'latest'].entries()) {
+          const time = Timestamp.fromMillis(now.toMillis() - (2 - index) * 86400000);
+          batch.set(doc(db, 'dailyRecords', dailyRecordId), {
+            ...owner, createdAt: time, recordedAt: time, weightKg: 61.5 + index,
+            systolic: 123, diastolic: 78, orificeStatus: 'MEDIUM', status: 'PENDING',
+            notes: index ? 'Ejemplo ' + index : '',
+          });
+          if (index) {
+            batch.set(doc(db, 'exchanges', 'take-' + index), {
+              ...owner, dailyRecordId, createdAt: time, startedAt: time,
+              endedAt: Timestamp.fromMillis(time.toMillis() + 600000),
+              exchangeNumber: index, drainedVolumeMl: 100.5 + index, appearance: 'CLEAR',
+            });
+          }
+        }
+      }
     }
     for (const [id, user] of [['patient001', patient], ['patient002', other]]) {
       batch.set(doc(db, 'users', user.uid), { role: 'PATIENT', active: true, patientId: id });
@@ -84,7 +104,7 @@ try {
   });
 
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
-  for (const journey of ['patientJourney', 'nurseJourney']) {
+  for (const journey of recordsOnly ? ['recordsJourney'] : ['patientJourney', 'nurseJourney']) {
     console.log(`Ejecutando ${journey} en demo-dialink`);
     const result = adb('shell', 'am', 'instrument', '-w', '-e', 'class',
       `com.example.dialinkapp.AndroidPersistenceTest#${journey}`, '-e', 'email', patient.email,
@@ -103,12 +123,19 @@ try {
     }
     assert.ok(result.includes('OK (1 test)'), 'Falló la prueba instrumentada');
   }
-  adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/nurse', resolve('.cache'));
-  console.log('Panel, listado y ficha verificados. Capturas locales en .cache/nurse.');
+  if (!recordsOnly) {
+    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/nurse', resolve('.cache'));
+    console.log('Panel, listado y ficha verificados. Capturas locales en .cache/nurse.');
+  }
 
   await env.withSecurityRulesDisabled(async context => {
     const db = context.firestore();
     const read = async path => (await getDocsFromServer(collection(db, path))).docs;
+    if (recordsOnly) {
+      assert.equal((await read('dailyRecords')).length, 4);
+      assert.equal((await read('exchanges')).length, 2);
+      return;
+    }
     const records = await read('dailyRecords');
     const exchanges = await read('exchanges');
     assert.equal(records.length, 2);

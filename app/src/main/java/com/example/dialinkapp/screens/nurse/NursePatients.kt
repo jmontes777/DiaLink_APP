@@ -160,7 +160,12 @@ private fun PatientRow(patient: AssignedPatient, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun NursePatientDetail(state: NurseState, patientId: String?, onRetry: () -> Unit) {
+internal fun NursePatientDetail(
+    state: NurseState,
+    patientId: String?,
+    onRetry: () -> Unit,
+    onRecords: (String) -> Unit
+) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(Dimensions.screenPadding),
@@ -200,6 +205,14 @@ internal fun NursePatientDetail(state: NurseState, patientId: String?, onRetry: 
                 PatientField("Apellidos", patient.surname)
                 PatientField("Identificador de ficha", patient.id)
             }
+        }
+        Button(
+            onClick = { onRecords(patient.id) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight),
+            shape = MaterialTheme.shapes.medium
+        ) {
+            Icon(painterResource(R.drawable.ic_monitor_heart), contentDescription = null)
+            Text("Ver registros clínicos", modifier = Modifier.padding(start = Dimensions.spacingSmall))
         }
     }
 }

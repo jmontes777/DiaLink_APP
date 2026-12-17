@@ -22,6 +22,10 @@ import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.example.dialinkapp.data.AssignedPatient
+import com.example.dialinkapp.data.DailyRecord
+import com.example.dialinkapp.data.Exchange
+import com.example.dialinkapp.screens.nurse.ClinicalState
+import com.example.dialinkapp.screens.nurse.NurseRecords
 import com.example.dialinkapp.screens.nurse.HomeNurse
 import com.example.dialinkapp.screens.nurse.NursePatientDetail
 import com.example.dialinkapp.screens.nurse.NursePatientList
@@ -40,6 +44,9 @@ class NurseAccessibilityTest {
     fun smallScreenKeepsLongNamesAndActionsReachable() {
         val patient = AssignedPatient("DL-001", "sample", "María del Carmen", "Álvarez de la Vega")
         val state = NurseState.Loaded(null, listOf(patient))
+        val daily = DailyRecord("r", patient.id, patient.uid, 0, 0, 65.5, 120, 80, "GOOD", "PENDING", "Ejemplo")
+        val take = Exchange("e", patient.id, patient.uid, daily.id, 0, 0, 1, 1, 500.0, "CLOUDY")
+        val records = ClinicalState(patient, listOf(daily))
         var screen by mutableStateOf("home")
         compose.setContent {
             DeviceConfigurationOverride(
@@ -52,7 +59,9 @@ class NurseAccessibilityTest {
                         when (screen) {
                             "home" -> HomeNurse(state, { screen = "list" }, {})
                             "list" -> NursePatientList(state, {}, {}) { screen = it }
-                            else -> NursePatientDetail(state, screen, {})
+                            "records" -> NurseRecords(state, records, { screen = "detail" }, {})
+                            "detail" -> NurseRecords(state, records.copy(selected = daily, exchanges = listOf(take)), {}, {})
+                            else -> NursePatientDetail(state, screen, {}) { screen = "records" }
                         }
                     }
                 }
@@ -69,6 +78,16 @@ class NurseAccessibilityTest {
         compose.onNodeWithText(fullName).assertIsDisplayed().performClick()
         for (text in listOf(patient.name, patient.surname, patient.id)) {
             compose.onNodeWithText(text).performScrollTo().assertIsDisplayed()
+        }
+
+        compose.onNodeWithText("Ver registros clínicos").performScrollTo().assertHeightIsAtLeast(56.dp).performClick()
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("Peso: 65,5 kg"))
+        compose.onNodeWithText("Peso: 65,5 kg").assertIsDisplayed().performClick()
+        for (text in listOf("Tensión arterial: 120/80 mmHg", "Orificio: Bien", "Pendiente de revisión",
+            "Ejemplo", "Volumen drenado: 500 ml", "Aspecto: Turbio")) {
+            list.performScrollToNode(hasText(text))
+            compose.onNodeWithText(text).assertIsDisplayed()
         }
 
         compose.runOnIdle { screen = "unassigned" }

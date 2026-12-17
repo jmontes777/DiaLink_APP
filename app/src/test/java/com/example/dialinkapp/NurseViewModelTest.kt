@@ -3,6 +3,8 @@ package com.example.dialinkapp
 import androidx.arch.core.executor.ArchTaskExecutor
 import androidx.arch.core.executor.TaskExecutor
 import com.example.dialinkapp.data.AssignedPatient
+import com.example.dialinkapp.data.DailyRecord
+import com.example.dialinkapp.data.Exchange
 import com.example.dialinkapp.screens.nurse.NurseState
 import com.example.dialinkapp.screens.nurse.NurseViewModel
 import kotlinx.coroutines.CompletableDeferred
@@ -11,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,6 +40,55 @@ class NurseViewModelTest {
     fun resetLiveDataExecutor() {
         scope.cancel()
         ArchTaskExecutor.getInstance().setDelegate(null)
+    }
+
+    @Test
+    fun recordsRequireAssignmentAndExchangesRequireARecordFromThatList() {
+        val patient = patients.first()
+        val daily = DailyRecord("r", patient.id, patient.uid, 0, 0, 65.5, 120, 80, "GOOD", "PENDING", null)
+        val take = Exchange("e", patient.id, patient.uid, daily.id, 0, 0, 1, 1, 500.0, "CLEAR")
+        var reads = 0
+        val model = NurseViewModel(scope, readRecords = {
+            reads++
+            check(it == patient)
+            listOf(daily)
+        }, readExchanges = {
+            check(it == daily)
+            listOf(take)
+        }) { "Marta" to listOf(patient) }
+        model.loadPatients("nurse")
+        model.loadRecords("foreign")
+        assertNull(model.clinical.value)
+        assertEquals(0, reads)
+        model.loadRecords(patient.id)
+        model.selectRecord("foreign")
+        assertNull(model.clinical.value?.selected)
+        model.selectRecord(daily.id)
+        assertEquals(listOf(take), model.clinical.value?.exchanges)
+        model.backToRecords()
+        assertTrue(model.clinical.value!!.exchanges.isEmpty())
+        assertEquals(listOf(daily), model.clinical.value?.records)
+        assertEquals(1, reads)
+        model.clearSession()
+        assertNull(model.clinical.value)
+    }
+
+    @Test
+    fun pendingExchangeCannotRestoreClinicalDataAfterSignOut() {
+        val pending = CompletableDeferred<Unit>()
+        val daily = DailyRecord("r", "a", "1", 0, 0, 65.5, 120, 80, "GOOD", "PENDING", null)
+        val model = NurseViewModel(scope, { listOf(daily) }, {
+            pending.await()
+            emptyList()
+        }) { "Marta" to patients }
+        model.loadPatients("nurse")
+        model.loadRecords("a")
+        model.selectRecord("r")
+        assertTrue(model.clinical.value!!.loading)
+        model.clearSession()
+        model.loadPatients("other")
+        pending.complete(Unit)
+        assertNull(model.clinical.value)
     }
 
     @Test

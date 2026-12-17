@@ -1,6 +1,7 @@
 package com.example.dialinkapp.navigation
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
@@ -20,6 +21,7 @@ import com.example.dialinkapp.screens.doctor.HomeDoctor
 import com.example.dialinkapp.screens.nurse.HomeNurse
 import com.example.dialinkapp.screens.nurse.NursePatientDetail
 import com.example.dialinkapp.screens.nurse.NursePatientList
+import com.example.dialinkapp.screens.nurse.NurseRecords
 import com.example.dialinkapp.screens.nurse.NurseScaffold
 import com.example.dialinkapp.screens.nurse.NurseState
 import com.example.dialinkapp.screens.nurse.NurseViewModel
@@ -37,6 +39,7 @@ private const val ACTIVATION = "SignUpPage"
 private const val HOME_NURSE = "HomeNurse"
 private const val NURSE_PATIENTS = "NursePatients"
 private const val NURSE_DETAIL = "NursePatientDetail"
+private const val NURSE_RECORDS = "NurseRecords"
 private const val HOME_DOCTOR = "HomeDoctor"
 
 @Composable
@@ -145,7 +148,45 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                             NursePatientDetail(
                                 state = model.state.observeAsState(NurseState.Loading).value,
                                 patientId = entry.arguments?.getString("patientId"),
-                                onRetry = reload
+                                onRetry = reload,
+                                onRecords = { id ->
+                                    navController.navigate("$NURSE_RECORDS/${Uri.encode(id)}") {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    composable(
+                        "$NURSE_RECORDS/{patientId}",
+                        arguments = listOf(navArgument("patientId") { type = NavType.StringType })
+                    ) { entry ->
+                        val id = entry.arguments?.getString("patientId")
+                        val panel = model.state.observeAsState(NurseState.Loading).value
+                        val clinical = model.clinical.observeAsState().value?.takeIf { it.patient.id == id }
+                        DisposableEffect(id, panel) {
+                            model.loadRecords(id)
+                            onDispose { model.clearRecords() }
+                        }
+                        val showingDetail = clinical?.selected != null
+                        BackHandler(enabled = showingDetail) { model.backToRecords() }
+                        NurseScaffold(
+                            onSignOut = authViewModel::signOut,
+                            onBack = {
+                                if (showingDetail) model.backToRecords() else navController.popBackStack()
+                            },
+                            onHome = { navController.popBackStack(HOME_NURSE, false) },
+                            onPatients = { navController.popBackStack(NURSE_PATIENTS, false) }
+                        ) {
+                            NurseRecords(
+                                panel, clinical, model::selectRecord,
+                                onRetry = {
+                                    when {
+                                        panel == NurseState.Error -> reload()
+                                        clinical?.selected != null -> model.selectRecord(clinical.selected.id)
+                                        else -> model.loadRecords(id)
+                                    }
+                                }
                             )
                         }
                     }

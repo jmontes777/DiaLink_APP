@@ -196,6 +196,81 @@ class AndroidPersistenceTest {
         }
     }
 
+    @Test
+    fun recordsJourney() = withLocalFirebase { auth, db ->
+        compose.setContent { AppTheme { AppNavigation() } }
+        val args = InstrumentationRegistry.getArguments()
+        fun login(key: String) {
+            waitFor("Iniciar sesión")
+            val fields = compose.onAllNodes(hasSetTextAction())
+            fields[0].performTextReplacement(checkNotNull(args.getString(key)))
+            fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+            click("Entrar")
+        }
+        fun find(text: String) = compose.onNode(hasScrollToIndexAction())
+            .performScrollToNode(hasText(text)).let { compose.onNodeWithText(text).assertIsDisplayed() }
+        fun back() = compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+
+        login("teamEmail")
+        waitFor("¡Hola, Marta!")
+        runBlocking {
+            expectDenied { db.document("dailyRecords/foreign").get(Source.SERVER).await() }
+        }
+        click("Mis pacientes")
+        waitFor("3 pacientes")
+        compose.onNodeWithText("Álvarez Gil, Álvaro").performClick()
+        click("Ver registros clínicos")
+        waitFor("Este paciente no tiene registros.")
+        back()
+        back()
+        compose.onNodeWithText("Molina Pérez, Carmen").performClick()
+        runBlocking { db.disableNetwork().await() }
+        click("Ver registros clínicos")
+        waitFor("Reintentar")
+        runBlocking { db.enableNetwork().await() }
+        compose.onNodeWithText("Reintentar").performClick()
+        val latest = "Peso: 63,5 kg"
+        val middle = "Peso: 62,5 kg"
+        waitFor(latest)
+        val top = compose.onNodeWithText(latest).fetchSemanticsNode().boundsInRoot.top
+        check(top < compose.onNodeWithText(middle).fetchSemanticsNode().boundsInRoot.top)
+        compose.onNodeWithText("Peso: 70 kg").assertDoesNotExist()
+        compose.onNodeWithText(latest).performClick()
+        waitFor("Toma 2")
+        find("Ejemplo 2")
+        find("Volumen drenado: 102,5 ml")
+        find("Aspecto: Claro")
+        compose.onNodeWithText("Toma 1").assertDoesNotExist()
+        back()
+        find("Peso: 61,5 kg").performClick()
+        waitFor("Este registro no tiene intercambios.")
+        find("Sin observaciones.")
+        compose.onNodeWithContentDescription("Volver").performClick()
+        runBlocking { db.disableNetwork().await() }
+        find(middle).performClick()
+        waitFor("Reintentar")
+        compose.onNodeWithText("Toma 2").assertDoesNotExist()
+        runBlocking { db.enableNetwork().await() }
+        find("Reintentar").performClick()
+        waitFor("Toma 1")
+        find("Volumen drenado: 101,5 ml")
+        compose.onNodeWithText("Toma 2").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+        waitFor("Iniciar sesión")
+        check(auth.currentUser == null)
+        login("emptyEmail")
+        waitFor("¡Hola, Sara!")
+        click("Mis pacientes")
+        waitFor("No tienes pacientes asignados.")
+        for (text in listOf("Ejemplo 1", "Toma 1", middle, "Detalle del registro")) {
+            compose.onNodeWithText(text).assertDoesNotExist()
+        }
+        runBlocking {
+            expectDenied { db.document("dailyRecords/second").get(Source.SERVER).await() }
+            expectDenied { db.document("exchanges/take-1").get(Source.SERVER).await() }
+        }
+    }
+
     private fun capture(name: String) {
         compose.waitForIdle()
         val image = compose.onRoot().captureToImage().asAndroidBitmap()
