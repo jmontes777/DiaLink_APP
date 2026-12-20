@@ -295,6 +295,112 @@ class AndroidPersistenceTest {
 
     private fun captureReview(name: String) = captureDevice(name, "review")
 
+    // M-01: historial del paciente. Solo lectura de registros propios sembrados en demo-dialink.
+    @Test
+    fun historyJourney() = withLocalFirebase { auth, db ->
+        var scale by mutableFloatStateOf(1f)
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(scale)) {
+                AppTheme { AppNavigation() }
+            }
+        }
+        val args = InstrumentationRegistry.getArguments()
+        fun login(key: String) {
+            waitFor("Iniciar sesión")
+            val fields = compose.onAllNodes(hasSetTextAction())
+            fields[0].performTextReplacement(checkNotNull(args.getString(key)))
+            fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+            click("Entrar")
+        }
+        fun find(text: String) = compose.onNode(hasScrollToIndexAction())
+            .performScrollToNode(hasText(text)).let { compose.onNodeWithText(text).assertIsDisplayed() }
+        fun shot(name: String) = captureDevice(name, "history")
+        val repo = FirestoreRepo()
+
+        login("email")
+        waitFor("Panel de Paciente")
+        val uid = checkNotNull(auth.currentUser).uid
+        runBlocking {
+            // El paciente no puede consultar incidencias ni registros ajenos.
+            expectDenied {
+                db.collection("incidents").whereEqualTo("patientId", "patient001").get(Source.SERVER).await()
+            }
+            expectDenied { db.document("dailyRecords/foreign").get(Source.SERVER).await() }
+            check(repo.loadPatientDailyRecords().map { it.id } == listOf("h-new", "h-mid", "h-old"))
+            val takes = repo.loadPatientExchanges("h-old")
+            check(takes.map { it.id } == listOf("hx-1", "hx-2"))
+            check(takes.map { it.status } == listOf("VALIDATED", "PENDING"))
+            check(repo.loadPatientDailyRecords().single { it.id == "h-mid" }.status == "PENDING")
+        }
+
+        compose.onNodeWithText("Historial").performClick()
+        waitFor("Peso: 70,5 kg")
+        val newest = compose.onNodeWithText("Peso: 70,5 kg").fetchSemanticsNode().boundsInRoot.top
+        check(newest < compose.onNodeWithText("Peso: 69,5 kg").fetchSemanticsNode().boundsInRoot.top)
+        compose.onNodeWithText("Peso: 70 kg").assertDoesNotExist()
+        check(compose.onAllNodesWithText("Pendiente de revisión").fetchSemanticsNodes().size == 2)
+        for (hidden in listOf(uid, "patient001")) {
+            check(compose.onAllNodesWithText(hidden, substring = true).fetchSemanticsNodes().isEmpty())
+        }
+        shot("listado")
+
+        // Detalle con sus tomas vinculadas por dailyRecordId y la revisión sin UID.
+        find("Peso: 68,5 kg").performClick()
+        waitFor("Toma 2")
+        check(compose.onAllNodesWithText("Revisado por enfermería").fetchSemanticsNodes().isNotEmpty())
+        find("Nota ficticia antigua")
+        find("Revisión ficticia de las constantes")
+        find("Volumen drenado: 101,5 ml")
+        find("Aspecto: Turbio")
+        find("Sin observaciones de enfermería.")
+        compose.onNode(hasScrollToIndexAction())
+            .performScrollToNode(hasText("No significa que los valores sean normales", substring = true))
+        compose.onNodeWithText("Volumen drenado: 103,5 ml").assertDoesNotExist()
+        check(compose.onAllNodesWithText(uid, substring = true).fetchSemanticsNodes().isEmpty())
+        shot("detalle")
+        compose.onNodeWithContentDescription("Volver").performClick()
+
+        // Error y reintento con la red del cliente desactivada.
+        waitFor("Peso: 70,5 kg")
+        runBlocking { db.disableNetwork().await() }
+        click("Actualizar historial")
+        waitFor("Reintentar")
+        shot("error")
+        runBlocking { db.enableNetwork().await() }
+        compose.onNodeWithText("Reintentar").performClick()
+        waitFor("Peso: 70,5 kg")
+
+        // Fuente al 200 %: el listado sigue siendo navegable y los botones mantienen su tamaño.
+        scale = 2f
+        compose.waitForIdle()
+        find("Actualizar historial").assertHeightIsAtLeast(48.dp)
+        find("Peso: 69,5 kg")
+        shot("listado-200")
+        scale = 1f
+        compose.waitForIdle()
+
+        // Al cambiar de cuenta no queda ningún dato del paciente anterior.
+        compose.onNodeWithText("Inicio").performClick()
+        waitFor("Panel de Paciente")
+        compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+        waitFor("Iniciar sesión")
+        check(auth.currentUser == null)
+        login("otherEmail")
+        waitFor("Panel de Paciente")
+        compose.onNodeWithText("Historial").performClick()
+        waitFor("Peso: 70 kg")
+        for (text in listOf("Peso: 70,5 kg", "Peso: 68,5 kg", "Nota ficticia antigua")) {
+            compose.onNodeWithText(text).assertDoesNotExist()
+        }
+        runBlocking {
+            check(repo.loadPatientExchanges("h-old").isEmpty())
+            expectDenied { db.document("dailyRecords/h-old").get(Source.SERVER).await() }
+        }
+        find("Peso: 70 kg").performClick()
+        waitFor("Volumen drenado: 104,5 ml")
+        shot("otra-cuenta")
+    }
+
     @Test
     fun incidentJourney() = withLocalFirebase { auth, db ->
         compose.setContent { AppTheme { AppNavigation() } }

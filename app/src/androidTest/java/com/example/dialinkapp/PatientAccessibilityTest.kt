@@ -28,8 +28,16 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.navigation.compose.rememberNavController
+import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.DailyRecordOption
+import com.example.dialinkapp.data.Exchange
+import com.example.dialinkapp.screens.patient.ChatScreen
+import com.example.dialinkapp.screens.patient.GuideScreen
+import com.example.dialinkapp.screens.patient.HistoryDetailScreen
+import com.example.dialinkapp.screens.patient.HistoryScreen
+import com.example.dialinkapp.screens.patient.HistoryViewModel
 import com.example.dialinkapp.screens.patient.HomePatient
+import com.example.dialinkapp.screens.patient.PrescriptionScreen
 import com.example.dialinkapp.screens.patient.RecordLiquidScreen
 import com.example.dialinkapp.screens.patient.RecordLiquidViewModel
 import com.example.dialinkapp.screens.patient.RecordVitalSignsScreen
@@ -95,6 +103,80 @@ class PatientAccessibilityTest {
                 compose.onNodeWithText(save).performClick()
                 val error = if (form == "vitals") "Introduce tu peso" else "Introduce el volumen drenado"
                 compose.onNodeWithText(error).performScrollTo().assertIsDisplayed()
+            }
+        }
+    }
+
+    // Historial, evolución, detalle, prescripción, chat y guías con datos ficticios en memoria (sin Firebase).
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun otherPatientScreensStayReadableAtAllFontScales() {
+        val day = 24L * 60 * 60 * 1000
+        val now = System.currentTimeMillis()
+        val records = listOf(70.5 to 1L, 69.5 to 3L).map { (weight, daysAgo) ->
+            DailyRecord("r$daysAgo", "DL-TEST", "ficticio", now - daysAgo * day, now - daysAgo * day,
+                weight, 120, 80, "GOOD", "PENDING", null)
+        }
+        val exchanges = listOf(Exchange("x1", "DL-TEST", "ficticio", "r1", now - day, now - day,
+            now - day + 600_000, 1, 2000.0, "CLEAR"))
+        var scale by mutableFloatStateOf(1f)
+        var screen by mutableStateOf("history")
+        compose.setContent {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 560.dp)) then
+                    DeviceConfigurationOverride.FontScale(scale)
+            ) {
+                AppTheme {
+                    key(screen, scale) {
+                        val nav = rememberNavController()
+                        val history = remember {
+                            HistoryViewModel(loadRecords = { records }, loadExchanges = { exchanges })
+                        }
+                        when (screen) {
+                            "history" -> HistoryScreen(nav, history)
+                            "detail" -> HistoryDetailScreen(nav, "r1", history)
+                            "prescription" -> PrescriptionScreen(nav)
+                            "chat" -> ChatScreen(nav)
+                            "guide" -> GuideScreen(nav)
+                        }
+                    }
+                }
+            }
+        }
+        fun findInList(text: String) {
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text, substring = true))
+            compose.onNodeWithText(text, substring = true).assertIsDisplayed()
+        }
+        fun backIsReachable() = compose.onNodeWithContentDescription("Volver")
+            .assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+
+        for (fontScale in listOf(1f, 1.3f, 1.5f, 2f)) {
+            compose.runOnIdle { scale = fontScale; screen = "history" }
+            backIsReachable()
+            findInList("Actualizar historial")
+            compose.onNodeWithText("Actualizar historial").assertHeightIsAtLeast(56.dp)
+            findInList("Peso: 70,5 kg")
+            compose.onNodeWithText("Evolución").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+            compose.onNodeWithText("Periodo").assertIsDisplayed()
+            findInList("Tensión arterial (mmHg)")
+            findInList("Diastólica")
+            findInList("No indican si los valores son normales")
+
+            compose.runOnIdle { screen = "detail" }
+            backIsReachable()
+            findInList("Toma 1")
+            findInList("No significa que los valores sean normales")
+
+            compose.runOnIdle { screen = "prescription" }
+            backIsReachable()
+            compose.onNodeWithText("Preguntar a enfermería").performScrollTo()
+                .assertIsDisplayed().assertHeightIsAtLeast(56.dp)
+
+            for ((placeholder, title) in listOf("chat" to "Habla con tu equipo de enfermería",
+                "guide" to "Materiales para cuidarte en casa")) {
+                compose.runOnIdle { screen = placeholder }
+                backIsReachable()
+                compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
             }
         }
     }

@@ -39,6 +39,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -204,7 +206,8 @@ private fun NextAppointmentCard(nextAppointment: String?) {
                 Text(
                     text = "Próxima cita",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     text = nextAppointment ?: "Aún no disponible en la app",
@@ -257,8 +260,9 @@ private fun PatientOptionButton(option: PatientOption, onClick: () -> Unit) {
 @Composable
 private fun IncidentButton() {
     // Las incidencias aún no tienen pantalla ni datos: el botón se muestra desactivado
+    // TalkBack lee el botón y el aviso juntos: «Notificar incidencia, disponible próximamente, desactivado».
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Button(

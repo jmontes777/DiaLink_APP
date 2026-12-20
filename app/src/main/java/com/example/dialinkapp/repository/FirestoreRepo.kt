@@ -67,6 +67,56 @@ internal class FirestoreRepo {
         }.sortedByDescending { it.recordedAtMillis }
     }
 
+    // Historial del paciente (M-01): solo lectura de sus constantes, de la más reciente a la más antigua.
+    suspend fun loadPatientDailyRecords(): List<DailyRecord> {
+        val owner = verifiedOwner()
+        return FirebaseFirestore.getInstance().collection("dailyRecords")
+            .ownedBy(owner)
+            .serverDocuments(owner.uid)
+            .map { document ->
+                DailyRecord(
+                    id = document.id,
+                    patientId = owner.patientId,
+                    patientUid = owner.uid,
+                    createdAtMillis = document.timeMillis("createdAt"),
+                    recordedAtMillis = document.timeMillis("recordedAt"),
+                    weightKg = checkNotNull(document.getDouble("weightKg")),
+                    systolic = checkNotNull(document.getLong("systolic")),
+                    diastolic = checkNotNull(document.getLong("diastolic")),
+                    orificeStatus = checkNotNull(document.getString("orificeStatus")),
+                    status = document.reviewStatus(),
+                    notes = document.getString("notes"),
+                    review = document.review()
+                )
+            }.sortedByDescending { it.recordedAtMillis }
+    }
+
+    // Historial del paciente (M-01): tomas propias vinculadas a un registro por dailyRecordId.
+    suspend fun loadPatientExchanges(dailyRecordId: String): List<Exchange> {
+        require(dailyRecordId.isNotBlank() && '/' !in dailyRecordId)
+        val owner = verifiedOwner()
+        return FirebaseFirestore.getInstance().collection("exchanges")
+            .ownedBy(owner)
+            .whereEqualTo("dailyRecordId", dailyRecordId)
+            .serverDocuments(owner.uid)
+            .map { document ->
+                Exchange(
+                    id = document.id,
+                    patientId = owner.patientId,
+                    patientUid = owner.uid,
+                    dailyRecordId = dailyRecordId,
+                    createdAtMillis = document.timeMillis("createdAt"),
+                    startedAtMillis = document.timeMillis("startedAt"),
+                    endedAtMillis = document.timeMillis("endedAt"),
+                    exchangeNumber = checkNotNull(document.getLong("exchangeNumber")),
+                    drainedVolumeMl = checkNotNull(document.getDouble("drainedVolumeMl")),
+                    appearance = checkNotNull(document.getString("appearance")),
+                    status = document.reviewStatus(),
+                    review = document.review()
+                )
+            }.sortedBy { it.startedAtMillis }
+    }
+
     suspend fun saveDailyRecord(
         id: String,
         recordedAtMillis: Long,

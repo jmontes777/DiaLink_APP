@@ -30,8 +30,10 @@ import com.example.dialinkapp.screens.nurse.NurseViewModel
 import com.example.dialinkapp.screens.nurse.ReferralDialog
 import com.example.dialinkapp.screens.patient.ChatScreen
 import com.example.dialinkapp.screens.patient.GuideScreen
+import com.example.dialinkapp.screens.patient.HistoryDetailScreen
 import com.example.dialinkapp.screens.patient.HistoryScreen
 import com.example.dialinkapp.screens.patient.HomePatient
+import com.example.dialinkapp.screens.patient.PATIENT_HISTORY_DETAIL_ROUTE
 import com.example.dialinkapp.screens.patient.PATIENT_HOME_ROUTE
 import com.example.dialinkapp.screens.patient.PrescriptionScreen
 import com.example.dialinkapp.screens.patient.RecordLiquidScreen
@@ -105,6 +107,13 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                     }
                     composable("Prescription") { PrescriptionScreen(navController) }
                     composable("History") { HistoryScreen(navController) }
+                    // Detalle del historial: recibe solo el identificador del registro (M-01)
+                    composable(
+                        "$PATIENT_HISTORY_DETAIL_ROUTE/{dailyRecordId}",
+                        arguments = listOf(navArgument("dailyRecordId") { type = NavType.StringType })
+                    ) { entry ->
+                        HistoryDetailScreen(navController, entry.arguments?.getString("dailyRecordId"))
+                    }
                     composable("Guide") { GuideScreen(navController) }
                     composable("Chat") { ChatScreen(navController) }
                 }

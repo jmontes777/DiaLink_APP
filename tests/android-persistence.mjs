@@ -46,6 +46,9 @@ const teamNurse = await account();
 const emptyNurse = await account();
 const inactiveNurse = await account();
 const recordsOnly = process.env.DIALINK_RECORDS_ONLY === '1';
+// M-01: modo independiente para el historial del paciente (solo lectura).
+const historyOnly = process.env.DIALINK_HISTORY_ONLY === '1';
+assert.ok(!(recordsOnly && historyOnly), 'Elige un solo modo de integración');
 const env = await initializeTestEnvironment({ projectId, firestore: { host: '127.0.0.1', port: 8080 } });
 try {
   await env.withSecurityRulesDisabled(async context => {
@@ -102,18 +105,61 @@ try {
       patientUid: other.uid, patientId: 'patient002', createdAt: now, recordedAt: now,
       weightKg: 70, systolic: 120, diastolic: 80, orificeStatus: 'GOOD', status: 'PENDING',
     });
+    if (historyOnly) {
+      // Datos ficticios del historial: validado, antiguo sin status y pendiente.
+      const owner = { patientUid: patient.uid, patientId: 'patient001' };
+      const day = days => Timestamp.fromMillis(now.toMillis() - days * 86400000);
+      const review = notes => ({ status: 'VALIDATED', reviewedBy: nurse.uid, reviewedAt: day(0.5), nurseNotes: notes });
+      batch.set(doc(db, 'dailyRecords', 'h-old'), {
+        ...owner, createdAt: day(3), recordedAt: day(3), weightKg: 68.5, systolic: 118, diastolic: 76,
+        orificeStatus: 'GOOD', notes: 'Nota ficticia antigua', ...review('Revisión ficticia de las constantes'),
+      });
+      batch.set(doc(db, 'dailyRecords', 'h-mid'), {
+        ...owner, createdAt: day(2), recordedAt: day(2), weightKg: 69.5, systolic: 121, diastolic: 79,
+        orificeStatus: 'MEDIUM',
+      });
+      batch.set(doc(db, 'dailyRecords', 'h-new'), {
+        ...owner, createdAt: day(1), recordedAt: day(1), weightKg: 70.5, systolic: 122, diastolic: 80,
+        orificeStatus: 'BAD', status: 'PENDING',
+      });
+      const take = (dailyRecordId, startDays, number, volume, appearance) => ({
+        ...owner, dailyRecordId, createdAt: day(startDays), startedAt: day(startDays),
+        endedAt: Timestamp.fromMillis(day(startDays).toMillis() + 600000),
+        exchangeNumber: number, drainedVolumeMl: volume, appearance,
+      });
+      batch.set(doc(db, 'exchanges', 'hx-1'), { ...take('h-old', 3, 1, 101.5, 'CLEAR'), ...review('') });
+      batch.set(doc(db, 'exchanges', 'hx-2'), take('h-old', 2.9, 2, 102.5, 'CLOUDY'));
+      batch.set(doc(db, 'exchanges', 'hx-3'), take('h-new', 1, 1, 103.5, 'CLEAR'));
+      batch.set(doc(db, 'exchanges', 'hx-foreign'), {
+        ...take('foreign', 0.1, 1, 104.5, 'CLEAR'), patientUid: other.uid, patientId: 'patient002',
+      });
+    }
     await batch.commit();
   });
 
+  // Copia de los registros antes del recorrido para comprobar que el historial no escribe.
+  const snapshot = async () => env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    const all = {};
+    for (const path of ['dailyRecords', 'exchanges', 'incidents']) {
+      for (const item of (await getDocsFromServer(collection(db, path))).docs) {
+        all[item.ref.path] = JSON.stringify(item.data());
+      }
+    }
+    return all;
+  });
+  const before = historyOnly ? await snapshot() : null;
+
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
-  const journeys = recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
+  const journeys = historyOnly ? ['historyJourney']
+    : recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
   for (const journey of journeys) {
     console.log(`Ejecutando ${journey} en demo-dialink`);
     const result = adb('shell', 'am', 'instrument', '-w', '-e', 'class',
       `com.example.dialinkapp.AndroidPersistenceTest#${journey}`, '-e', 'email', patient.email,
       '-e', 'nurseEmail', nurse.email, '-e', 'doctorEmail', doctor.email, '-e', 'otherUid', other.uid,
       '-e', 'teamEmail', teamNurse.email, '-e', 'emptyEmail', emptyNurse.email,
-      '-e', 'inactiveEmail', inactiveNurse.email, '-e', 'password', password,
+      '-e', 'inactiveEmail', inactiveNurse.email, '-e', 'otherEmail', other.email, '-e', 'password', password,
       'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
     console.log(result.replaceAll(password, '[oculto]').replace(/[\w-]+@example\.invalid/g, '[ficticio]'));
     if (result.includes('Process crashed')) {
@@ -125,6 +171,13 @@ try {
       }
     }
     assert.ok(result.includes('OK (1 test)'), 'Falló la prueba instrumentada');
+  }
+  if (historyOnly) {
+    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/history', resolve('.cache'));
+    // El historial es de solo lectura: los registros y las incidencias no cambian.
+    assert.deepEqual(await snapshot(), before);
+    console.log('Historial verificado sin escrituras. Capturas locales en .cache/history.');
+    return;
   }
   if (recordsOnly) {
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/review', resolve('.cache'));
