@@ -762,7 +762,7 @@ class AndroidPersistenceTest {
         login("doctorEmail")
         waitFor("Panel de Nefrología")
         compose.onNodeWithText("Mis pacientes").assertDoesNotExist()
-        click("Cerrar sesión")
+        compose.onNodeWithText("Cerrar sesión").assertIsDisplayed().assertIsEnabled().performClick()
         login("email")
         waitFor("Panel de Paciente")
         compose.onNodeWithText("Mis pacientes").assertDoesNotExist()

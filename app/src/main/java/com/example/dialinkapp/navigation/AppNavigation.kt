@@ -253,7 +253,9 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                         }
                     }
                 }
-                UserRole.NEPHROLOGIST -> composable(HOME_DOCTOR) { HomeDoctor(authViewModel::signOut) }
+                UserRole.NEPHROLOGIST -> composable(HOME_DOCTOR) {
+                    HomeDoctor(session.uid, authViewModel::signOut)
+                }
             }
         }
     }

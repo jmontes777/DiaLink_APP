@@ -51,7 +51,7 @@ private fun searchPatients(patients: List<AssignedPatient>, query: String): List
     }
 }
 
-private fun sortPatients(patients: List<AssignedPatient>): List<AssignedPatient> {
+internal fun sortPatients(patients: List<AssignedPatient>): List<AssignedPatient> {
     val spanish = Collator.getInstance(Locale.forLanguageTag("es-ES")).apply { strength = Collator.PRIMARY }
     return patients.sortedWith(compareBy<AssignedPatient, String>(spanish) { it.surname }
         .thenBy(spanish) { it.name }.thenBy { it.id })

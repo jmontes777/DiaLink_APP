@@ -166,7 +166,7 @@ internal fun NurseRecords(
 }
 
 @Composable
-private fun RecordValues(record: DailyRecord, pendingCount: Int? = null) {
+internal fun RecordValues(record: DailyRecord, pendingCount: Int? = null) {
     val orifice = when (record.orificeStatus) {
         "GOOD" -> "Bien"
         "MEDIUM" -> "Medio"
@@ -190,7 +190,7 @@ private fun RecordValues(record: DailyRecord, pendingCount: Int? = null) {
 }
 
 @Composable
-private fun ExchangeCard(exchange: Exchange, onReview: () -> Unit, referral: @Composable () -> Unit) {
+internal fun ExchangeCard(exchange: Exchange, onReview: (() -> Unit)? = null, referral: @Composable () -> Unit = {}) {
     val appearance = when (exchange.appearance) {
         "CLEAR" -> "Claro"
         "CLOUDY" -> "Turbio"
@@ -255,19 +255,19 @@ private fun ReviewStatus(status: String, constants: Boolean) {
 }
 
 @Composable
-private fun ReviewDetails(
+internal fun ReviewDetails(
     status: String,
     review: NurseReview?,
-    action: String,
+    action: String = "",
     enabled: Boolean = true,
-    onReview: () -> Unit
+    onReview: (() -> Unit)? = null
 ) {
     if (review != null) {
         HorizontalDivider()
         Text("Revisión de enfermería", style = MaterialTheme.typography.titleMedium)
         Text(dateTime(review.reviewedAtMillis), style = MaterialTheme.typography.bodyMedium)
         Text(review.nurseNotes.ifBlank { "Sin observaciones de enfermería." })
-    } else if (status == "PENDING") {
+    } else if (status == "PENDING" && onReview != null) {
         Button(
             onClick = onReview, enabled = enabled, shape = MaterialTheme.shapes.medium,
             modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)
@@ -276,7 +276,7 @@ private fun ReviewDetails(
 }
 
 @Composable
-private fun ClinicalLoadStatus(subject: String, error: Boolean, onRetry: () -> Unit) {
+internal fun ClinicalLoadStatus(subject: String, error: Boolean, onRetry: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall),

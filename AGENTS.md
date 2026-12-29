@@ -119,6 +119,15 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - El ID determinista y las reglas de solo creación impiden sobrescrituras, borrados y duplicados concurrentes. El destinatario se deduce de la ficha actual. No se guarda una copia de la asignación ni se admite elegirla desde el formulario.
 - Para la Tarea 13, `FirestoreRepo.loadAssignedIncidents()` sirve tanto a enfermería como a nefrología. Obtiene las fichas activadas asignadas al rol actual, consulta `incidents` por `patientId` de cada ficha y ordena por fecha descendente. Las reglas verifican la asignación vigente en cada lectura. Una reasignación revoca el acceso del profesional anterior incluso si creó la incidencia. El paciente no tiene acceso a esta colección. Las reglas se han probado en local y no se han publicado.
 
+### Panel de nefrología (Tarea 13)
+
+- En `nurseJourney`, «Cerrar sesión» del inicio de nefrología está en la barra superior fija. Comprobar que está visible y habilitado y pulsarlo directamente, sin `performScrollTo()`.
+
+- `HomeDoctor` ofrece inicio, pacientes e incidencias. `DoctorViewModel` se vincula al UID de la sesión, cancela las cargas y descarta la búsqueda, los listados y el detalle al salir. El repositorio comprueba el UID y el perfil activo de nefrología en cada consulta profesional del panel.
+- La lista y la ficha reutilizan los componentes de consulta de enfermería. El historial carga las constantes de la ficha seleccionada y los intercambios al abrir una medición. Cada registro muestra su propia revisión. El nefrólogo no valida, deriva, resuelve ni modifica datos.
+- El detalle de una incidencia de constantes exige que coincidan el origen y la medición. Para líquidos se muestra solo la toma derivada con sus constantes, comprobando la ficha, el UID del paciente y el vínculo entre ambos registros. Si no se encuentra el origen exacto se ofrece reintentar.
+- Los listados son consultas puntuales al servidor. Usar Actualizar para recoger cambios de asignación o nuevas derivaciones. Se conservan las reglas de la Tarea 12 y no se han desplegado cambios.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.
@@ -176,7 +185,7 @@ Objetivo WCAG 2.1 AA aplicado al contexto móvil y buenas prácticas Android. Co
 
 ## 8. Punto de partida conocido y prioridades inmediatas
 
-Las tareas 01, 01.1 y 01.2 corrigieron el acceso provisional, separaron `FirestoreRepo` y limitaron las rutas a la sesión autorizada. `SignUpPage.kt` y los paneles sanitarios siguen siendo provisionales. El estado de la configuración remota, las colecciones y las reglas de Firebase debe verificarse con el equipo.
+Las tareas 01, 01.1 y 01.2 corrigieron el acceso provisional, separaron `FirestoreRepo` y limitaron las rutas a la sesión autorizada. `SignUpPage.kt` sigue siendo provisional. Enfermería dispone de revisión y derivación, y nefrología de un panel de consulta. El estado de la configuración remota, las colecciones y las reglas de Firebase debe verificarse con el equipo.
 
 Orden propuesto: auditoría local sin cambios → confirmar modelo Firebase, proveedor de inicio de sesión y estrategia de activación segura → corregir autenticación y navegación → adaptar login/activación y paneles por rol → pruebas y documentación. Antes de implementar el flujo definitivo, acordar cómo ejecutar el backend de activación sin costes imprevistos y cómo aprovisionar las cuentas sanitarias. No construir un flujo clínico completo sobre autenticación simulada.
 

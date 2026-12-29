@@ -24,7 +24,7 @@ import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
 import java.util.Date
 
-internal class FirestoreRepo {
+internal class FirestoreRepo(private val doctorUid: String? = null) {
     suspend fun readServerProfile(uid: String): Map<String, Any>? {
         val profile = FirebaseFirestore.getInstance()
             .collection("users").document(uid)
@@ -183,8 +183,10 @@ internal class FirestoreRepo {
 
     private suspend fun verifiedProfessional(): Professional {
         val uid = authenticatedUid()
+        if (doctorUid != null) check(uid == doctorUid)
         val profile = checkNotNull(readServerProfile(uid))
         check(profile["active"] == true && authenticatedUid() == uid)
+        if (doctorUid != null) check(profile["role"] == "NEPHROLOGIST")
         val field = when (profile["role"]) {
             "NURSE" -> "nurseId"
             "NEPHROLOGIST" -> "nephrologistId"
@@ -212,6 +214,13 @@ internal class FirestoreRepo {
         check(professional.uid == uid && professional.assignmentField == "nurseId")
         val name = professional.name ?: FirebaseAuth.getInstance().currentUser?.displayName?.trim()
         return name to loadAssignedPatients(professional)
+    }
+
+    suspend fun loadDoctorPanel(): Pair<String?, List<AssignedPatient>> {
+        checkNotNull(doctorUid)
+        val doctor = verifiedProfessional()
+        val name = doctor.name ?: FirebaseAuth.getInstance().currentUser?.displayName?.trim()
+        return name to loadAssignedPatients(doctor)
     }
 
     private suspend fun loadAssignedPatients(professional: Professional): List<AssignedPatient> {

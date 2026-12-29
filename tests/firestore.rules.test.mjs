@@ -754,3 +754,22 @@ for (const [field, previous, next, inactive] of [
     }
   });
 }
+
+test('T13 · La incidencia y sus dos registros cambian juntos de nefrólogo', async () => {
+  const data = await newSource('EXCHANGE');
+  await send(data);
+  const sources = uid => [
+    incidentRef(uid, data),
+    doc(clients[uid], 'dailyRecords', data.dailyRecordId),
+    doc(clients[uid], 'exchanges', data.sourceId),
+  ];
+  for (const ref of sources('doctor')) {
+    assert.ok((await getDocFromServer(ref)).exists());
+    await denied(updateDoc(ref, { status: 'VALIDATED' }));
+    await denied(deleteDoc(ref));
+  }
+  await withAssignment('nephrologistId', 'nextDoctor', async () => {
+    for (const ref of sources('doctor')) await denied(getDocFromServer(ref));
+    for (const ref of sources('nextDoctor')) assert.ok((await getDocFromServer(ref)).exists());
+  });
+});

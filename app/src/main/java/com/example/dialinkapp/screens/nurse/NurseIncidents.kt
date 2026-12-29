@@ -45,6 +45,11 @@ import com.example.dialinkapp.ui.theme.StatusColors
 
 @Composable
 internal fun NurseIncidents(state: IncidentState, onReload: () -> Unit) {
+    IncidentList(state, onReload)
+}
+
+@Composable
+internal fun IncidentList(state: IncidentState, onReload: () -> Unit, onDetail: ((String) -> Unit)? = null) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(Dimensions.screenPadding),
@@ -88,6 +93,12 @@ internal fun NurseIncidents(state: IncidentState, onReload: () -> Unit) {
                             val origin = if (incident.sourceType == "DAILY_RECORD") "Constantes" else "Intercambio"
                             Text("$origin · ${incident.sourceId}", style = MaterialTheme.typography.titleMedium)
                             Text(incident.reason)
+                            if (onDetail != null) {
+                                Button(
+                                    onClick = { onDetail(incident.id) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)
+                                ) { Text("Ver incidencia y registro") }
+                            }
                         }
                     }
                 }

@@ -1,10 +1,163 @@
 package com.example.dialinkapp.screens.doctor
 
-import androidx.compose.runtime.Composable
-import com.example.dialinkapp.screens.ProfessionalHome
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.dialinkapp.R
+import com.example.dialinkapp.screens.nurse.*
+import com.example.dialinkapp.ui.theme.Dimensions
+
+private const val START = "DoctorStart"
+private const val PATIENTS = "DoctorPatients"
+private const val FILE = "DoctorPatientFile"
+private const val RECORDS = "DoctorRecords"
+private const val INCIDENTS = "DoctorIncidents"
+private const val DETAIL = "DoctorIncidentDetail"
 
 @Composable
-fun HomeDoctor(onSignOut: () -> Unit) {
-    ProfessionalHome(title = "Panel de Nefrología", onSignOut = onSignOut)
+internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
+    // El modelo pertenece a la entrada de navegación de este nefrólogo.
+    val model = viewModel<DoctorViewModel>(key = uid) { DoctorViewModel(uid) }
+    DisposableEffect(model) {
+        model.loadPanel()
+        onDispose { model.clearSession() }
+    }
+    val nav = rememberNavController()
+    val entry by nav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route?.substringBefore('/') ?: START
+    val panel by model.panel.observeAsState(NurseState.Loading)
+    val incidents by model.incidents.observeAsState(IncidentState(loading = true))
+    val report by model.report.observeAsState()
+    val inRecord = route == RECORDS && report?.selected != null
+    val back: () -> Unit = {
+        if (inRecord) model.backToRecords() else nav.popBackStack()
+    }
+    fun open(destination: String) {
+        nav.navigate(destination) { launchSingleTop = true }
+    }
+    fun tab(destination: String) {
+        if (nav.currentDestination?.route == destination) return
+        nav.popBackStack(START, false)
+        if (destination != START) open(destination)
+    }
+
+    Scaffold(
+        topBar = {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = Dimensions.spacingSmall),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (route != START) {
+                        IconButton(onClick = back, modifier = Modifier.size(Dimensions.minTouchTarget)) {
+                            Icon(painterResource(R.drawable.ic_arrow_back), "Volver")
+                        }
+                    }
+                    Icon(painterResource(R.drawable.ic_water_drop), null, tint = MaterialTheme.colorScheme.primary)
+                    Text("DiaLink", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (route == START) {
+                        TextButton(onClick = onSignOut, modifier = Modifier.weight(1.4f).heightIn(min = Dimensions.minTouchTarget)) {
+                            Text("Cerrar sesión")
+                        }
+                    } else {
+                        IconButton(onClick = onSignOut, modifier = Modifier.size(Dimensions.minTouchTarget)) {
+                            Icon(painterResource(R.drawable.ic_logout), "Cerrar sesión")
+                        }
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(route == START, { tab(START) },
+                    icon = { Icon(Icons.Rounded.Home, null) }, label = { Text("Inicio") })
+                NavigationBarItem(route in listOf(PATIENTS, FILE, RECORDS), { tab(PATIENTS) },
+                    icon = { Icon(painterResource(R.drawable.ic_person), null) }, label = { Text("Pacientes") })
+                NavigationBarItem(route == INCIDENTS || route == DETAIL, { tab(INCIDENTS) },
+                    icon = { Icon(painterResource(R.drawable.ic_medical_services), null) },
+                    label = { Text("Incidencias") })
+            }
+        }
+    ) { padding ->
+        NavHost(nav, START, Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
+            composable(START) {
+                DoctorStart(panel, model::loadPanel, { tab(PATIENTS) }, { tab(INCIDENTS) })
+            }
+            composable(PATIENTS) {
+                NursePatientList(panel, model::search, model::loadPanel) { id ->
+                    open("$FILE/${android.net.Uri.encode(id)}")
+                }
+            }
+            composable("$FILE/{patientId}") { file ->
+                NursePatientDetail(panel, file.arguments?.getString("patientId"), model::loadPanel) { id ->
+                    model.openPatient(id)
+                    open(RECORDS)
+                }
+            }
+            composable(INCIDENTS) {
+                LaunchedEffect(Unit) { model.loadIncidents() }
+                IncidentList(incidents, model::loadIncidents) { id ->
+                    model.openIncident(id)
+                    open(DETAIL)
+                }
+            }
+            composable(RECORDS) {
+                BackHandler(enabled = report?.selected != null) { model.backToRecords() }
+                PatientReport(report?.takeIf { it.incident == null }, model::selectRecord, model::retry)
+            }
+            composable(DETAIL) {
+                PatientReport(report?.takeIf { it.incident != null }, model::selectRecord, model::retry)
+            }
+        }
+    }
 }
 
+@Composable
+private fun DoctorStart(
+    state: NurseState,
+    onRetry: () -> Unit,
+    onPatients: () -> Unit,
+    onIncidents: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Dimensions.screenPadding),
+        verticalArrangement = Arrangement.spacedBy(Dimensions.sectionSpacing)) {
+        Text("Panel de Nefrología", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+        if (state !is NurseState.Loaded) {
+            PatientLoadStatus(state, onRetry)
+            return@Column
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+            Column(Modifier.fillMaxWidth().padding(Dimensions.cardPadding),
+                verticalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)) {
+                Text(state.name?.takeIf { it.isNotBlank() }?.let { "Hola, $it" } ?: "Equipo de Nefrología",
+                    style = MaterialTheme.typography.titleLarge)
+                Text(when (val count = state.patients.size) {
+                    0 -> "No tienes pacientes asignados."
+                    1 -> "Tienes 1 paciente asignado."
+                    else -> "Tienes $count pacientes asignados."
+                })
+            }
+        }
+        val button = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)
+        Button(onClick = onPatients, modifier = button, shape = MaterialTheme.shapes.medium) {
+            Text("Consultar pacientes")
+        }
+        OutlinedButton(onClick = onIncidents, modifier = button, shape = MaterialTheme.shapes.medium) {
+            Text("Incidencias de enfermería")
+        }
+    }
+}
