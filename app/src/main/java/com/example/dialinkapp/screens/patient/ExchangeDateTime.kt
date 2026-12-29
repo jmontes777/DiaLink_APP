@@ -46,8 +46,8 @@ internal fun pickerDay(millis: Long): Long {
     }.timeInMillis
 }
 
-internal fun madridTime(day: Long, minutes: Int?): Long? {
-    if (minutes == null || minutes !in 0 until 24 * 60) return null
+internal fun madridTime(day: Long?, minutes: Int?): Long? {
+    if (day == null || minutes == null || minutes !in 0 until 24 * 60) return null
     val date = Calendar.getInstance(utc).apply { timeInMillis = day }
     val local = Calendar.getInstance(madrid).apply {
         clear()
@@ -77,23 +77,31 @@ internal fun FormAction(label: String, enabled: Boolean = true, onClick: () -> U
 @Composable
 internal fun ExchangeDateTime(
     label: String,
-    day: Long,
+    day: Long?,
     minutes: Int?,
     enabled: Boolean,
     onDay: (Long) -> Unit,
     onTime: (Int) -> Unit
 ) {
-    var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
-    val date = SimpleDateFormat("dd/MM/yyyy", Locale.ROOT).apply { timeZone = utc }.format(Date(day))
+    DateField(label, day, enabled, onDay)
     val time = minutes?.let { String.format(Locale.ROOT, "%02d:%02d", it / 60, it % 60) }
         ?: "Seleccionar hora"
-    FormAction("Fecha de $label · $date", enabled) { showDate = true }
     FormAction("Hora de $label · $time", enabled) { showTime = true }
-    if (minutes != null && madridTime(day, minutes) == null) {
+    if (day != null && minutes != null && madridTime(day, minutes) == null) {
         FormErrorText("Esa hora no existe en Madrid en la fecha elegida.")
     }
+    if (showTime) TimeDialog(label, minutes, onTime) { showTime = false }
+}
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DateField(label: String, day: Long?, enabled: Boolean, onDay: (Long) -> Unit) {
+    var showDate by remember { mutableStateOf(false) }
+    val date = day?.let {
+        SimpleDateFormat("dd/MM/yyyy", Locale.ROOT).apply { timeZone = utc }.format(Date(it))
+    } ?: "Seleccionar fecha"
+    FormAction("Fecha de $label · $date", enabled) { showDate = true }
     if (showDate) {
         val state = rememberDatePickerState(initialSelectedDateMillis = day)
         DatePickerDialog(
@@ -106,37 +114,44 @@ internal fun ExchangeDateTime(
             },
             dismissButton = { TextButton(onClick = { showDate = false }) { Text("Cancelar") } }
         ) {
-            DatePicker(state, modifier = Modifier.verticalScroll(rememberScrollState()))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                TextButton(onClick = {
+                    onDay(pickerDay(System.currentTimeMillis()))
+                    showDate = false
+                }) { Text("Hoy") }
+                DatePicker(state, title = null, headline = null, showModeToggle = false)
+            }
         }
     }
+}
 
-    if (showTime) {
-        val now = Calendar.getInstance(madrid)
-        val state = rememberTimePickerState(
-            initialHour = minutes?.div(60) ?: now.get(Calendar.HOUR_OF_DAY),
-            initialMinute = minutes?.rem(60) ?: now.get(Calendar.MINUTE),
-            is24Hour = true
-        )
-        var keyboard by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = { showTime = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            title = { Text("Hora de $label") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    TextButton(onClick = { keyboard = !keyboard }) {
-                        Text(if (keyboard) "Usar reloj" else "Usar teclado")
-                    }
-                    if (keyboard) TimeInput(state) else TimePicker(state)
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TimeDialog(label: String, minutes: Int?, onTime: (Int) -> Unit, dismiss: () -> Unit) {
+    val state = rememberTimePickerState(
+        initialHour = minutes?.div(60) ?: 0,
+        initialMinute = minutes?.rem(60) ?: 0,
+        is24Hour = true
+    )
+    var keyboard by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { dismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        title = { Text("Hora de $label") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                TextButton(onClick = { keyboard = !keyboard }) {
+                    Text(if (keyboard) "Usar reloj" else "Usar teclado")
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onTime(state.hour * 60 + state.minute)
-                    showTime = false
-                }) { Text("Aceptar") }
-            },
-            dismissButton = { TextButton(onClick = { showTime = false }) { Text("Cancelar") } }
-        )
-    }
+                if (keyboard) TimeInput(state) else TimePicker(state)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onTime(state.hour * 60 + state.minute)
+                dismiss()
+            }) { Text("Aceptar") }
+        },
+        dismissButton = { TextButton(onClick = { dismiss() }) { Text("Cancelar") } }
+    )
 }

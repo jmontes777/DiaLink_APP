@@ -73,7 +73,7 @@ internal fun historyDecimal(value: Double): String =
 
 internal fun orificeLabel(value: String) = when (value) {
     "GOOD" -> "Bien"
-    "MEDIUM" -> "Medio"
+    "MEDIUM" -> "Regular"
     "BAD" -> "Mal"
     else -> "Sin dato reconocido"
 }
@@ -108,7 +108,7 @@ fun HistoryScreen(navController: NavHostController, viewModel: HistoryViewModel 
     ) { paddingValues ->
         Column(modifier = Modifier.padding(paddingValues)) {
             PrimaryTabRow(selectedTabIndex = tab) {
-                HistoryTab("Registros", R.drawable.ic_menu_book, selected = tab == 0, onClick = { tab = 0 })
+                HistoryTab("Registros", R.drawable.ic_edit_note, selected = tab == 0, onClick = { tab = 0 })
                 HistoryTab("Evolución", R.drawable.ic_monitoring, selected = tab == 1, onClick = { tab = 1 })
             }
             if (tab == 0) {
@@ -159,7 +159,7 @@ fun HistoryContent(
                 style = MaterialTheme.typography.bodyLarge
             )
         }
-        item {
+        if (state != HistoryState.Error) item {
             OutlinedButton(
                 onClick = onRefresh,
                 enabled = state != HistoryState.Loading,
@@ -350,7 +350,7 @@ private fun ExchangeDetailCard(exchange: Exchange) {
 private fun RecordValues(record: DailyRecord) {
     Text("Peso: ${historyDecimal(record.weightKg)} kg", style = MaterialTheme.typography.bodyLarge)
     Text("Tensión arterial: ${record.systolic}/${record.diastolic} mmHg", style = MaterialTheme.typography.bodyLarge)
-    Text("Orificio: ${orificeLabel(record.orificeStatus)}", style = MaterialTheme.typography.bodyLarge)
+    Text("Estado del orificio: ${orificeLabel(record.orificeStatus)}", style = MaterialTheme.typography.bodyLarge)
 }
 
 // Solo fecha y observaciones de la revisión; nunca el UID del revisor.

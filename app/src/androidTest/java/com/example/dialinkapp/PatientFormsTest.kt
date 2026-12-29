@@ -3,6 +3,11 @@ package com.example.dialinkapp
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -22,11 +27,14 @@ import com.example.dialinkapp.data.DailyRecordOption
 import com.example.dialinkapp.screens.patient.DailyRecordData
 import com.example.dialinkapp.screens.patient.ExchangeData
 import com.example.dialinkapp.screens.patient.HomePatient
+import com.example.dialinkapp.screens.patient.OrificeStatus
 import com.example.dialinkapp.screens.patient.PATIENT_HOME_ROUTE
 import com.example.dialinkapp.screens.patient.RecordLiquidScreen
 import com.example.dialinkapp.screens.patient.RecordLiquidViewModel
 import com.example.dialinkapp.screens.patient.RecordVitalSignsScreen
 import com.example.dialinkapp.screens.patient.RecordVitalSignsViewModel
+import com.example.dialinkapp.screens.patient.SAVE_ERROR_MESSAGE
+import com.example.dialinkapp.screens.patient.recordLabel
 import com.example.dialinkapp.ui.theme.AppTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -74,17 +82,42 @@ class PatientFormsTest {
         compose.onNodeWithText(label).performScrollTo().performClick()
     }
 
+    // Ejecuta la acción del botón sin depender de su posición al cerrarse el teclado.
+    private fun submit(label: String) {
+        compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun awaitText(label: String) {
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(label).assertExists()
+    }
+
+    private fun checkDateTime(label: String, millis: Long) {
+        val (date, time) = recordLabel(millis).split(" · ")
+        compose.onNodeWithText("Fecha de $label · $date").assertExists()
+        compose.onNodeWithText("Hora de $label · " + time.take(5)).assertExists()
+    }
+
     private fun enterVitals() {
         val fields = compose.onAllNodes(hasSetTextAction())
         fields[0].performScrollTo().performTextInput("72,5")
         fields[1].performScrollTo().performTextInput("120")
         fields[2].performScrollTo().performTextInput("80")
         click("Bien")
-        click("Guardar constantes")
+        click("Fecha de medición · Seleccionar fecha")
+        compose.onNodeWithText("Hoy").performClick()
+        click("Hora de medición · Seleccionar hora")
+        compose.onNodeWithText("Aceptar").performClick()
+        submit("Guardar constantes")
     }
 
     private fun enterExchange() {
         for (label in listOf("inicio", "fin")) {
+            click("Fecha de $label · Seleccionar fecha")
+            compose.onNodeWithText("Hoy").performClick()
             click("Hora de $label · Seleccionar hora")
             compose.onNodeWithText("Aceptar").performClick()
         }
@@ -93,7 +126,7 @@ class PatientFormsTest {
         compose.onNodeWithText("Volumen").performScrollTo().performTextInput("100,5")
         click("Aspecto")
         compose.onNodeWithText("Claro").performClick()
-        click("Guardar intercambio")
+        submit("Guardar intercambio")
     }
 
     @Test
@@ -143,14 +176,19 @@ class PatientFormsTest {
         start()
         click("Registrar constantes")
         enterVitals()
-        compose.onNodeWithText("Horario del intercambio").assertExists()
+        awaitText("Horario del intercambio")
+        compose.runOnIdle {
+            assertEquals(daily.single().id, nav.currentBackStackEntry?.arguments?.getString("dailyRecordId"))
+        }
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText("Panel de Paciente").assertExists()
         click("Registrar líquido")
         compose.onNodeWithText("Constantes guardadas.", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Horario del intercambio").assertDoesNotExist()
+        click("Fecha de constantes · Seleccionar fecha")
+        compose.onNodeWithText("Hoy").performClick()
         click("Fecha y hora")
-        compose.onNodeWithText(" · 1", substring = true).performClick()
+        compose.onNodeWithText(recordLabel(daily.single().recordedAtMillis) + " · 1").performClick()
         compose.onNodeWithText("Horario del intercambio").assertExists()
         compose.onNodeWithContentDescription("Volver").performClick()
         compose.runOnIdle {
@@ -161,6 +199,24 @@ class PatientFormsTest {
     }
 
     @Test
+    fun directEntryFiltersByMadridDayAndNeverSelectsASingleMatch() {
+        val today = System.currentTimeMillis()
+        daily += DailyRecordData(70.0, 120, 80, OrificeStatus.GOOD, null, "older", today - 172800000L)
+        daily += DailyRecordData(71.0, 120, 80, OrificeStatus.GOOD, null, "today", today)
+        start()
+        click("Registrar líquido")
+        compose.onNodeWithText("Fecha y hora").assertDoesNotExist()
+        click("Fecha de constantes · Seleccionar fecha")
+        compose.onNodeWithText("Hoy").performClick()
+        compose.onNodeWithText("Horario del intercambio").assertDoesNotExist()
+        click("Fecha y hora")
+        compose.onNodeWithText(recordLabel(daily.first().recordedAtMillis), substring = true).assertDoesNotExist()
+        compose.onNodeWithText(recordLabel(today) + " · 1").performClick()
+        enterExchange()
+        compose.runOnIdle { assertEquals("today", exchanges.single().dailyRecordId) }
+    }
+
+    @Test
     fun failedSavesKeepValuesAndRetryTheSameSubmission() {
         start(
             saveDaily = { daily += it; if (daily.size == 1) error("Sin conexión") },
@@ -168,20 +224,34 @@ class PatientFormsTest {
         )
         click("Registrar constantes")
         enterVitals()
+        awaitText(SAVE_ERROR_MESSAGE)
+        val firstDaily = compose.runOnIdle { daily.single() }
+        checkDateTime("medición", firstDaily.recordedAtMillis)
         compose.onNodeWithText("72,5").assertExists()
         compose.onNodeWithText("120").assertExists()
         compose.onNodeWithText("80").assertExists()
-        click("Reintentar")
+        submit("Reintentar")
+        awaitText("Horario del intercambio")
+        compose.runOnIdle {
+            assertEquals(2, daily.size)
+            assertEquals(firstDaily.id, daily.last().id)
+        }
         enterExchange()
+        awaitText(SAVE_ERROR_MESSAGE)
+        val firstExchange = compose.runOnIdle { exchanges.single() }
+        assertEquals(firstDaily.id, firstExchange.dailyRecordId)
+        checkDateTime("inicio", firstExchange.startedAtMillis)
+        checkDateTime("fin", firstExchange.endedAtMillis)
         compose.onNodeWithText("100,5").assertExists()
         compose.onNodeWithText("Toma 1").assertExists()
         compose.onNodeWithText("Claro").assertExists()
-        click("Reintentar")
-        compose.onNodeWithText("Panel de Paciente").assertExists()
+        submit("Reintentar")
+        awaitText("Panel de Paciente")
         compose.runOnIdle {
             assertEquals(2, daily.size)
             assertEquals(daily.first(), daily.last())
             assertEquals(2, exchanges.size)
+            assertEquals(firstExchange.id, exchanges.last().id)
             assertEquals(exchanges.first(), exchanges.last())
         }
     }

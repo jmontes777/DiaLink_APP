@@ -59,9 +59,17 @@ internal fun recordsInPeriod(records: List<DailyRecord>, period: EvolutionPeriod
 internal fun chartRange(values: List<Double>): Pair<Double, Double> {
     val min = values.minOrNull() ?: return 0.0 to 1.0
     val max = values.max()
-    if (min == max) return (min - 1) to (max + 1)
-    val margin = (max - min) * 0.1
-    return (min - margin) to (max + margin)
+    // Redondear los límites hacia fuera y usar esos mismos límites para dibujar.
+    val span = max - min
+    if (!span.isFinite() || max > Double.MAX_VALUE - span * 0.1) return min to max
+    val decimals = when {
+        span == 0.0 || span >= 5 -> 0
+        else -> (1 - kotlin.math.floor(kotlin.math.log10(span)).toInt()).coerceAtLeast(1)
+    }
+    val margin = if (span == 0.0) 1.0 else span * 0.1
+    val lower = (min - margin).toBigDecimal().setScale(decimals, java.math.RoundingMode.FLOOR)
+    val upper = (max + margin).toBigDecimal().setScale(decimals, java.math.RoundingMode.CEILING)
+    return lower.toDouble() to upper.toDouble()
 }
 
 // Posición horizontal entre 0 y 1 según la fecha. Con una sola fecha se dibuja en el centro.
@@ -201,8 +209,8 @@ private fun ChartCard(
                     modifier = Modifier.height(ChartHeight),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(historyDecimal(round1(max)), style = MaterialTheme.typography.bodySmall)
-                    Text(historyDecimal(round1(min)), style = MaterialTheme.typography.bodySmall)
+                    Text(historyDecimal(max), style = MaterialTheme.typography.bodySmall)
+                    Text(historyDecimal(min), style = MaterialTheme.typography.bodySmall)
                 }
                 LineChart(
                     times = records.map { it.recordedAtMillis },
@@ -213,7 +221,7 @@ private fun ChartCard(
                         .padding(start = Dimensions.spacingSmall)
                 )
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(historyShortDate(records.first().recordedAtMillis), style = MaterialTheme.typography.bodySmall)
                 Text(historyShortDate(records.last().recordedAtMillis), style = MaterialTheme.typography.bodySmall)
             }
@@ -224,8 +232,6 @@ private fun ChartCard(
         }
     }
 }
-
-private fun round1(value: Double) = Math.round(value * 10) / 10.0
 
 @Composable
 private fun ChartLegend(series: List<ChartSeries>) {

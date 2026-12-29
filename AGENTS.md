@@ -25,6 +25,14 @@ Estos acuerdos prevalecen sobre la memoria preliminar y Moqups. Son decisiones p
 - Incorporar la verificación de correo electrónico o teléfono y estudiar la autenticación en dos factores.
 - No contratar servicios de pago ni activar Blaze sin autorización expresa.
 
+### M-02 · Registro e historial del paciente (29/12/2026)
+
+- En constantes, el paciente confirma expresamente el día y la hora de la medición en horario de Madrid. Los campos comienzan vacíos. `recordedAt` identifica la medición y `createdAt` sigue siendo la marca del servidor. Se admiten fechas anteriores. El ViewModel y las reglas locales rechazan mediciones futuras. La regla local compara con `request.time` y no se ha desplegado.
+- Al guardar constantes, se conserva la navegación a líquidos con el `dailyRecordId` recién confirmado. Desde Inicio se elige primero el día de Madrid y después la medición de ese día, incluso si solo hay una. Cambiar de día borra la selección. El inicio y el fin del intercambio requieren fechas y horas independientes, admitiendo el paso por medianoche.
+- En la interfaz del paciente se muestra «Estado del orificio» con Bien, Regular o Mal. Firestore conserva `GOOD`, `MEDIUM` y `BAD`. En caso de error de carga del historial se ofrece únicamente «Reintentar».
+- Las cuatro etiquetas de navegación deben permanecer visibles, en dos filas cuando falte ancho. Los límites verticales de las gráficas se redondean hacia fuera y coinciden con la escala dibujada. Los valores registrados se conservan.
+- El nombre visible es DiaLinkApp. El launcher usa una gota con un trazo de seguimiento, recursos vectoriales para API 24–25 y adaptativos desde API 26. Mantener el identificador de aplicación y la configuración de Firebase.
+
 ## 2. Tecnología y estructura existente
 
 - Kotlin, Jetpack Compose, Material 3, Android Studio, Navigation Compose, ViewModel y Firebase Authentication / Cloud Firestore.

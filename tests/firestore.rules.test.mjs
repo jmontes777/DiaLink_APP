@@ -232,6 +232,14 @@ for (const path of Object.keys(records)) {
 
   if (path === 'dailyRecords') {
     rejectField('22', 'recordedAt', 'ayer');
+    rejectField('22', 'recordedAt', Timestamp.fromMillis(Date.now() + 86400000));
+    test('M-02 · Medición anterior con fecha de creación del servidor', async () => {
+      const recordedAt = Timestamp.fromMillis(Date.now() - 86400000);
+      const ref = await create('alice', { ...payload(path, 'alice'), recordedAt });
+      const saved = (await getDocFromServer(ref)).data();
+      assert.ok(saved.recordedAt.isEqual(recordedAt));
+      assert.ok(saved.createdAt.toMillis() > recordedAt.toMillis());
+    });
     rejectField('18', 'systolic', 120.5);
     rejectField('18', 'diastolic', 80.5);
     rejectField('18', 'orificeStatus', 'UNKNOWN');

@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -66,6 +67,13 @@ class EvolutionTest {
     @Test
     fun emptyPeriodHasNoRecords() {
         assertEquals(emptyList<DailyRecord>(), recordsInPeriod(listOf(record("antiguo", 90)), EvolutionPeriod.WEEK, now))
+    }
+
+    @Test
+    fun axisBoundsKeepCloseReadingsDistinctAndPressureLabelsWhole() {
+        val (low, high) = chartRange(listOf(70.011, 70.012))
+        assertTrue(low < 70.011 && high > 70.012)
+        assertEquals(75.0 to 126.0, chartRange(listOf(80.0, 121.0)))
     }
 
     @Test

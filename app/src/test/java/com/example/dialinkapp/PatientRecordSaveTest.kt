@@ -45,13 +45,24 @@ class PatientRecordSaveTest {
         val saved = mutableListOf<DailyRecordData>()
         val model = RecordVitalSignsViewModel(testScope) { saved += it }
 
-        model.save("72,5", "120", "80", OrificeStatus.MEDIUM, "  ")
+        model.save("72,5", "120", "80", OrificeStatus.MEDIUM, "  ", 1234L)
 
         assertTrue(model.saveState.value is SaveState.Saved)
         val record = saved.single()
         assertEquals(DailyRecordData(72.5, 120, 80, OrificeStatus.MEDIUM, null,
-            record.id, record.recordedAtMillis), record)
+            record.id, 1234L), record)
         assertEquals(SaveState.Saved(record.id), model.saveState.value)
+    }
+
+    @Test
+    fun missingAndFutureMeasurementsAreNotSent() {
+        val saved = mutableListOf<DailyRecordData>()
+        val model = RecordVitalSignsViewModel(testScope) { saved += it }
+        for (time in listOf(null, System.currentTimeMillis() + 60_000L, System.currentTimeMillis() + 86_400_000L)) {
+            model.save("70", "120", "80", OrificeStatus.GOOD, "", time)
+            assertTrue(model.errors.value?.measurement != null)
+            assertTrue(saved.isEmpty())
+        }
     }
 
     @Test
@@ -59,7 +70,7 @@ class PatientRecordSaveTest {
         var calls = 0
         val model = RecordVitalSignsViewModel(testScope) { calls++ }
 
-        model.save("", "120", "80", null, "")
+        model.save("", "120", "80", null, "", 1234L)
 
         assertEquals(0, calls)
         assertEquals(SaveState.Idle, model.saveState.value)
@@ -72,15 +83,15 @@ class PatientRecordSaveTest {
         var calls = 0
         val model = RecordVitalSignsViewModel(testScope) { calls++; pending.await() }
 
-        model.save("72", "120", "80", OrificeStatus.GOOD, "")
+        model.save("72", "120", "80", OrificeStatus.GOOD, "", 1234L)
         assertEquals(SaveState.Saving, model.saveState.value)
-        model.save("72", "120", "80", OrificeStatus.GOOD, "")
+        model.save("72", "120", "80", OrificeStatus.GOOD, "", 1234L)
         model.onFormEdited()
         assertEquals(SaveState.Saving, model.saveState.value)
 
         pending.complete(Unit)
         assertTrue(model.saveState.value is SaveState.Saved)
-        model.save("72", "120", "80", OrificeStatus.GOOD, "")
+        model.save("72", "120", "80", OrificeStatus.GOOD, "", 1234L)
         assertEquals(1, calls)
     }
 
@@ -95,11 +106,11 @@ class PatientRecordSaveTest {
             if (fail) error("sin conexión")
         }
 
-        model.save("72", "120", "80", OrificeStatus.BAD, "")
+        model.save("72", "120", "80", OrificeStatus.BAD, "", 1234L)
         assertTrue(model.saveState.value is SaveState.Error)
 
         fail = false
-        model.save("72", "120", "80", OrificeStatus.BAD, "")
+        model.save("72", "120", "80", OrificeStatus.BAD, "", 1234L)
         assertTrue(model.saveState.value is SaveState.Saved)
         assertEquals(2, calls)
         assertEquals(attempts.first(), attempts.last())
@@ -110,10 +121,10 @@ class PatientRecordSaveTest {
         val ids = mutableListOf<String>()
         val model = RecordVitalSignsViewModel(testScope) { ids += it.id }
 
-        model.save("72", "120", "80", OrificeStatus.GOOD, "")
+        model.save("72", "120", "80", OrificeStatus.GOOD, "", 1234L)
         model.onFormEdited()
         assertEquals(SaveState.Saved(ids.single()), model.saveState.value)
-        model.save("73", "120", "80", OrificeStatus.GOOD, "")
+        model.save("73", "120", "80", OrificeStatus.GOOD, "", 1234L)
         assertEquals(1, ids.size)
     }
 

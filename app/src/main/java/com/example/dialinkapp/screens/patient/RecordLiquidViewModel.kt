@@ -122,7 +122,7 @@ class RecordLiquidViewModel internal constructor(
         val result = validateLiquid(exchangeNumber, amount, appearance).copy(
             dailyRecord = if (record == null) "Selecciona un registro de constantes" else null,
             interval = when {
-                startedAtMillis == null || endedAtMillis == null -> "Selecciona horas de inicio y fin válidas"
+                startedAtMillis == null || endedAtMillis == null -> "Selecciona fechas y horas de inicio y fin válidas"
                 endedAtMillis < startedAtMillis -> "El fin no puede ser anterior al inicio. Revisa las fechas."
                 else -> null
             }

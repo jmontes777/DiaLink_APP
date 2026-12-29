@@ -97,6 +97,7 @@ fun RecordLiquidContent(
     var appearance by rememberSaveable { mutableStateOf<LiquidAppearance?>(null) }
     // Mientras se guarda no se editan los campos
     val editable = saveState != SaveState.Saving && saveState !is SaveState.Saved
+    var filterDay by rememberSaveable(initialRecordId) { mutableStateOf<Long?>(null) }
     var selectedId by rememberSaveable(initialRecordId) { mutableStateOf(initialRecordId) }
 
     Column(
@@ -135,28 +136,45 @@ fun RecordLiquidContent(
             FormAction("Actualizar registros", onClick = onReload)
             return@Column
         }
-        FormDropdownField(
-            label = "Fecha y hora",
-            options = options,
-            selected = selected,
-            optionLabel = { recordLabel(it.recordedAtMillis) + " · " + (options.indexOf(it) + 1) },
-            onSelect = { selectedId = it.id; onEdit() },
-            error = errors.dailyRecord,
-            enabled = editable
-        )
+        if (initialRecordId == null) {
+            DateField("constantes", filterDay, editable) { day ->
+                if (day != filterDay) {
+                    filterDay = day
+                    selectedId = null
+                    onEdit()
+                }
+            }
+        }
+        val choices = if (initialRecordId == null) {
+            options.filter { pickerDay(it.recordedAtMillis) == filterDay }
+        } else emptyList()
+        if (initialRecordId != null && selected != null) {
+            Text("Fecha y hora: " + recordLabel(selected.recordedAtMillis))
+        } else if (choices.isNotEmpty()) {
+            FormDropdownField(
+                label = "Fecha y hora",
+                options = choices,
+                selected = selected,
+                optionLabel = { recordLabel(it.recordedAtMillis) + " · " + (choices.indexOf(it) + 1) },
+                onSelect = { selectedId = it.id; onEdit() },
+                error = errors.dailyRecord,
+                enabled = editable
+            )
+        } else if (filterDay != null) {
+            Text("No hay constantes para ese día. Elige otra fecha o registra unas nuevas.")
+            FormAction("Actualizar registros", onClick = onReload)
+        }
         if (selected == null) {
-            Text("Elige las constantes correspondientes al intercambio o registra unas nuevas.")
             FormAction("Registrar constantes", onClick = onRegisterVitals)
             return@Column
         }
 
-        val day = pickerDay(selected.recordedAtMillis)
-        var startDay by rememberSaveable(selected.id) { mutableStateOf(day) }
-        var endDay by rememberSaveable(selected.id) { mutableStateOf(day) }
+        var startDay by rememberSaveable(selected.id) { mutableStateOf<Long?>(null) }
+        var endDay by rememberSaveable(selected.id) { mutableStateOf<Long?>(null) }
         var start by rememberSaveable(selected.id) { mutableStateOf<Int?>(null) }
         var end by rememberSaveable(selected.id) { mutableStateOf<Int?>(null) }
         FormSectionTitle("Horario del intercambio")
-        Text("Hora de Madrid. Si acabaste después de medianoche, cambia la fecha de fin.")
+        Text("Hora de Madrid. Si acabaste después de medianoche, elige el día siguiente como fecha de fin.")
         ExchangeDateTime("inicio", startDay, start, editable,
             onDay = { startDay = it; onEdit() }, onTime = { start = it; onEdit() })
         ExchangeDateTime("fin", endDay, end, editable,

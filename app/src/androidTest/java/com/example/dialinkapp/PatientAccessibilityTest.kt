@@ -34,6 +34,8 @@ import com.example.dialinkapp.data.Exchange
 import com.example.dialinkapp.screens.patient.ChatScreen
 import com.example.dialinkapp.screens.patient.GuideScreen
 import com.example.dialinkapp.screens.patient.HistoryDetailScreen
+import com.example.dialinkapp.screens.patient.HistoryContent
+import com.example.dialinkapp.screens.patient.HistoryState
 import com.example.dialinkapp.screens.patient.HistoryScreen
 import com.example.dialinkapp.screens.patient.HistoryViewModel
 import com.example.dialinkapp.screens.patient.HomePatient
@@ -81,6 +83,9 @@ class PatientAccessibilityTest {
             compose.runOnIdle { scale = fontScale; screen = "home" }
             compose.onNodeWithContentDescription("Cerrar sesión")
                 .assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            for (label in listOf("Inicio", "Historial", "Guías", "Chat")) {
+                compose.onNodeWithText(label).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            }
             for (option in listOf("Registrar constantes", "Registrar líquido", "Chat con enfermería")) {
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(option))
                 compose.onNodeWithText(option).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
@@ -89,10 +94,14 @@ class PatientAccessibilityTest {
                 compose.runOnIdle { screen = form }
                 compose.onNodeWithContentDescription("Volver")
                     .assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
-                val control = if (form == "vitals") "Medio" else "Hora de fin · Seleccionar hora"
+                val date = if (form == "vitals") "medición" else "inicio"
+                compose.onNodeWithText("Fecha de $date · Seleccionar fecha")
+                    .performScrollTo().assertIsDisplayed().performClick()
+                compose.onNodeWithText("Hoy").assertIsDisplayed().performClick()
+                val control = if (form == "vitals") "Regular" else "Hora de fin · Seleccionar hora"
                 compose.onNodeWithText(control).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                 if (form == "liquid") {
-                    compose.onNodeWithText("Fecha y hora").performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithText("Fecha y hora:", substring = true).performScrollTo().assertIsDisplayed()
                     compose.onNodeWithText(control).performScrollTo().performClick()
                     compose.onNodeWithText("Aceptar").assertIsDisplayed().performClick()
                 } else {
@@ -105,6 +114,13 @@ class PatientAccessibilityTest {
                 compose.onNodeWithText(error).performScrollTo().assertIsDisplayed()
             }
         }
+    }
+
+    @Test
+    fun historyErrorHasOnlyOneRetryAction() {
+        compose.setContent { AppTheme { HistoryContent(HistoryState.Error, {}, {}) } }
+        compose.onNodeWithText("Actualizar historial").assertDoesNotExist()
+        compose.onNodeWithText("Reintentar").assertIsDisplayed()
     }
 
     // Historial, evolución, detalle, prescripción, chat y guías con datos ficticios en memoria (sin Firebase).

@@ -93,10 +93,12 @@ fun RecordVitalSignsContent(
     errors: VitalSignsErrors,
     saveState: SaveState,
     onEdit: () -> Unit,
-    onSave: (String, String, String, OrificeStatus?, String) -> Unit,
+    onSave: (String, String, String, OrificeStatus?, String, Long?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     // rememberSaveable conserva lo escrito al girar la pantalla
+    var day by rememberSaveable { mutableStateOf<Long?>(null) }
+    var minutes by rememberSaveable { mutableStateOf<Int?>(null) }
     var weight by rememberSaveable { mutableStateOf("") }
     var systolic by rememberSaveable { mutableStateOf("") }
     var diastolic by rememberSaveable { mutableStateOf("") }
@@ -104,7 +106,7 @@ fun RecordVitalSignsContent(
     var notes by rememberSaveable { mutableStateOf("") }
     // Mientras se guarda no se editan los campos
     val editable = saveState != SaveState.Saving && saveState !is SaveState.Saved
-    val submit = { onSave(weight, systolic, diastolic, orifice, notes) }
+    val submit = { onSave(weight, systolic, diastolic, orifice, notes, madridTime(day, minutes)) }
 
     Column(
         modifier = modifier
@@ -113,6 +115,12 @@ fun RecordVitalSignsContent(
             .padding(Dimensions.screenPadding),
         verticalArrangement = Arrangement.spacedBy(Dimensions.spacingMedium)
     ) {
+        FormSectionTitle("Medición")
+        Text("Hora de Madrid. Puedes registrar mediciones anteriores.")
+        ExchangeDateTime("medición", day, minutes, editable,
+            onDay = { day = it; onEdit() }, onTime = { minutes = it; onEdit() })
+        errors.measurement?.let { FormErrorText(it) }
+
         FormSectionTitle("Peso diario")
         FormTextField(
             value = weight,
@@ -170,13 +178,13 @@ fun RecordVitalSignsContent(
     }
 }
 
-// Botonera Bien / Medio / Mal: cada opción lleva texto y marca, no solo color
+// Botonera Bien / Regular / Mal: cada opción lleva texto y marca, no solo color
 @Composable
 private fun OrificeSelector(selected: OrificeStatus?, enabled: Boolean, onSelect: (OrificeStatus) -> Unit) {
     val options = OrificeStatus.entries
     // Se mide el hueco disponible para las tres opciones, incluida la marca de selección.
     BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
-        if (maxWidth < 320.dp * LocalDensity.current.fontScale) {
+        if (maxWidth < 380.dp * LocalDensity.current.fontScale) {
             Column(verticalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)) {
                 options.forEach { option ->
                     OrificeOption(option, option == selected, enabled, { onSelect(option) }, Modifier.fillMaxWidth())
@@ -250,7 +258,7 @@ private fun RecordVitalSignsPreview() {
             errors = VitalSignsErrors(weight = "Introduce tu peso"),
             saveState = SaveState.Error(SAVE_ERROR_MESSAGE),
             onEdit = {},
-            onSave = { _, _, _, _, _ -> }
+            onSave = { _, _, _, _, _, _ -> }
         )
     }
 }

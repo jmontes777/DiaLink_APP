@@ -53,7 +53,7 @@ service cloud.firestore {
       let required = ['patientUid', 'patientId', 'createdAt', 'recordedAt',
                       'weightKg', 'systolic', 'diastolic', 'orificeStatus', 'status'];
       return d.keys().hasAll(required) && d.keys().hasOnly(required.concat(['notes']))
-        && d.createdAt == request.time && d.recordedAt is timestamp
+        && d.createdAt == request.time && d.recordedAt is timestamp && d.recordedAt <= request.time
         && positiveNumber(d.weightKg)
         && d.systolic is int && d.systolic > 0
         && d.diastolic is int && d.diastolic > 0

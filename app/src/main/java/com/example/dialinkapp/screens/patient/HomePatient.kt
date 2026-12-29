@@ -63,7 +63,7 @@ private val patientOptions = listOf(
     PatientOption("Registrar constantes", R.drawable.ic_monitor_heart, "RecordVitalSigns"),
     PatientOption("Registrar líquido", R.drawable.ic_water_drop, "RecordLiquid"),
     PatientOption("Ver prescripción", R.drawable.ic_prescriptions, "Prescription"),
-    PatientOption("Ver historial", R.drawable.ic_monitoring, PATIENT_HISTORY_ROUTE),
+    PatientOption("Ver historial", R.drawable.ic_history, PATIENT_HISTORY_ROUTE),
     PatientOption("Guías y formación", R.drawable.ic_menu_book, PATIENT_GUIDE_ROUTE),
     PatientOption("Chat con enfermería", R.drawable.ic_chat_info, PATIENT_CHAT_ROUTE)
 )

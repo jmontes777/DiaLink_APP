@@ -125,11 +125,20 @@ class AndroidPersistenceTest {
             fields[1].performScrollTo().performTextInput("120")
             fields[2].performScrollTo().performTextInput("80")
             click("Bien")
+            click("Fecha de medición · Seleccionar fecha")
+            compose.onNodeWithText("Hoy").performClick()
+            click("Hora de medición · Seleccionar hora")
+            compose.onNodeWithText("Aceptar").performClick()
             click("Guardar constantes")
             waitFor("Constantes guardadas.")
             val daily = runBlocking { repo.loadDailyRecords().single() }
+            val stored = runBlocking { db.document("dailyRecords/" + daily.id).get(Source.SERVER).await() }
+            check(daily.recordedAtMillis == stored.getTimestamp("recordedAt")?.toDate()?.time)
+            check(daily.recordedAtMillis <= checkNotNull(stored.getTimestamp("createdAt")).toDate().time)
             waitFor("Hora de inicio")
             for (label in listOf("inicio", "fin")) {
+                click("Fecha de $label · Seleccionar fecha")
+                compose.onNodeWithText("Hoy").performClick()
                 click("Hora de $label · Seleccionar hora")
                 compose.onNodeWithText("Aceptar").performClick()
             }
@@ -163,6 +172,9 @@ class AndroidPersistenceTest {
             }
             // Desde el acceso independiente se eligen las constantes de forma manual.
             click("Registrar líquido")
+            waitFor("Fecha de constantes")
+            click("Fecha de constantes · Seleccionar fecha")
+            compose.onNodeWithText("Hoy").performClick()
             waitFor("Fecha y hora")
             compose.onNodeWithText("Horario del intercambio").assertDoesNotExist()
             click("Fecha y hora")

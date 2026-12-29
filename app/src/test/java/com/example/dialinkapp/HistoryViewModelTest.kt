@@ -160,7 +160,7 @@ class HistoryViewModelTest {
     fun labelsUseSpanishFormatAndMadridTime() {
         assertEquals("70,5", historyDecimal(70.5))
         assertEquals("2000", historyDecimal(2000.0))
-        assertEquals("Medio", orificeLabel("MEDIUM"))
+        assertEquals("Regular", orificeLabel("MEDIUM"))
         assertEquals("Sin dato reconocido", orificeLabel("OTRO"))
         assertEquals("Hemático", appearanceLabel("HEMATIC"))
         // 31/12/2026 23:30 UTC es 01/01/2027 00:30 en Madrid (atraviesa medianoche)

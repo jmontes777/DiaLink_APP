@@ -15,7 +15,7 @@ import java.util.UUID
 // Estado del orificio de salida del catéter (FRQ-0002)
 enum class OrificeStatus(val label: String) {
     GOOD("Bien"),
-    MEDIUM("Medio"),
+    MEDIUM("Regular"),
     BAD("Mal")
 }
 
@@ -36,10 +36,11 @@ data class VitalSignsErrors(
     val weight: String? = null,
     val systolic: String? = null,
     val diastolic: String? = null,
+    val measurement: String? = null,
     val orifice: String? = null
 ) {
     val isValid: Boolean
-        get() = weight == null && systolic == null && diastolic == null && orifice == null
+        get() = measurement == null && weight == null && systolic == null && diastolic == null && orifice == null
 }
 
 // Datos ya validados del registro diario (IRQ-0002)
@@ -50,7 +51,7 @@ data class DailyRecordData(
     val orificeStatus: OrificeStatus,
     val notes: String?,
     val id: String = UUID.randomUUID().toString(),
-    val recordedAtMillis: Long = System.currentTimeMillis()
+    val recordedAtMillis: Long
 )
 
 // Convierte texto a número admitiendo la coma decimal española
@@ -106,13 +107,20 @@ class RecordVitalSignsViewModel internal constructor(
 
     private var pending: DailyRecordData? = null
 
-    fun save(weight: String, systolic: String, diastolic: String, orifice: OrificeStatus?, notes: String) {
+    fun save(weight: String, systolic: String, diastolic: String, orifice: OrificeStatus?,
+             notes: String, recordedAtMillis: Long?) {
         // Evita envíos duplicados mientras hay un guardado en curso o ya terminado
         if (_saveState.value == SaveState.Saving || _saveState.value is SaveState.Saved) return
 
-        val result = validateVitalSigns(weight, systolic, diastolic, orifice)
+        val result = validateVitalSigns(weight, systolic, diastolic, orifice).copy(
+            measurement = when {
+                recordedAtMillis == null -> "Selecciona la fecha y la hora de la medición"
+                recordedAtMillis > System.currentTimeMillis() -> "La medición no puede ser futura"
+                else -> null
+            }
+        )
         _errors.value = result
-        if (!result.isValid || orifice == null) {
+        if (!result.isValid || recordedAtMillis == null || orifice == null) {
             _saveState.value = SaveState.Idle
             return
         }
@@ -122,6 +130,7 @@ class RecordVitalSignsViewModel internal constructor(
             systolic = systolic.trim().toInt(),
             diastolic = diastolic.trim().toInt(),
             orificeStatus = orifice,
+            recordedAtMillis = recordedAtMillis,
             notes = notes.trim().ifBlank { null }
         )
 
