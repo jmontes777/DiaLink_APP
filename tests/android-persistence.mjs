@@ -177,82 +177,82 @@ try {
     // El historial es de solo lectura: los registros y las incidencias no cambian.
     assert.deepEqual(await snapshot(), before);
     console.log('Historial verificado sin escrituras. Capturas locales en .cache/history.');
-    return;
-  }
-  if (recordsOnly) {
-    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/review', resolve('.cache'));
-    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/incidents', resolve('.cache'));
-    console.log('Derivaciones verificadas. Capturas locales en .cache/incidents.');
-    console.log('Revisiones verificadas. Capturas locales en .cache/review.');
   } else {
-    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/nurse', resolve('.cache'));
-    console.log('Panel, listado y ficha verificados. Capturas locales en .cache/nurse.');
-  }
-
-  await env.withSecurityRulesDisabled(async context => {
-    const db = context.firestore();
-    const read = async path => (await getDocsFromServer(collection(db, path))).docs;
     if (recordsOnly) {
-      const daily = await read('dailyRecords');
-      const takes = await read('exchanges');
-      const incidents = await read('incidents');
-      assert.equal(incidents.length, 2);
-      for (const [type, source, dailyId, reason] of [
-        ['DAILY_RECORD', 'latest', 'latest', 'Solicito valoración de las constantes registradas.'],
-        ['EXCHANGE', 'take-1', 'second', 'Solicito revisar los datos de esta toma.'],
-      ]) {
-        const saved = incidents.find(item => item.id === type + '_' + source);
-        assert.ok(saved.get('createdAt') instanceof Timestamp);
-        assert.deepEqual(saved.data(), {
-          patientId: 'DL-003', sourceType: type, sourceId: source, dailyRecordId: dailyId,
-          createdBy: teamNurse.uid, createdAt: saved.get('createdAt'), status: 'OPEN', reason,
-        });
+      adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/review', resolve('.cache'));
+      adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/incidents', resolve('.cache'));
+      console.log('Derivaciones verificadas. Capturas locales en .cache/incidents.');
+      console.log('Revisiones verificadas. Capturas locales en .cache/review.');
+    } else {
+      adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/nurse', resolve('.cache'));
+      console.log('Panel, listado y ficha verificados. Capturas locales en .cache/nurse.');
+    }
+
+    await env.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      const read = async path => (await getDocsFromServer(collection(db, path))).docs;
+      if (recordsOnly) {
+        const daily = await read('dailyRecords');
+        const takes = await read('exchanges');
+        const incidents = await read('incidents');
+        assert.equal(incidents.length, 2);
+        for (const [type, source, dailyId, reason] of [
+          ['DAILY_RECORD', 'latest', 'latest', 'Solicito valoración de las constantes registradas.'],
+          ['EXCHANGE', 'take-1', 'second', 'Solicito revisar los datos de esta toma.'],
+        ]) {
+          const saved = incidents.find(item => item.id === type + '_' + source);
+          assert.ok(saved.get('createdAt') instanceof Timestamp);
+          assert.deepEqual(saved.data(), {
+            patientId: 'DL-003', sourceType: type, sourceId: source, dailyRecordId: dailyId,
+            createdBy: teamNurse.uid, createdAt: saved.get('createdAt'), status: 'OPEN', reason,
+          });
+        }
+        assert.equal(daily.length, 4);
+        assert.equal(takes.length, 2);
+        assert.equal(daily.find(d => d.id === 'latest').get('notes'), 'Ejemplo 2');
+        assert.equal(takes.find(d => d.id === 'take-1').get('status'), undefined);
+        const lastTake = takes.find(d => d.id === 'take-2');
+        assert.ok(lastTake.get('reviewedAt').toMillis() >= lastTake.get('endedAt').toMillis());
+        for (const docs of [daily, takes]) {
+          const reviewed = docs.filter(d => d.get('status') === 'VALIDATED');
+          assert.equal(reviewed.length, 1);
+          assert.equal(reviewed[0].get('reviewedBy'), teamNurse.uid);
+          assert.ok(reviewed[0].get('reviewedAt') instanceof Timestamp);
+          assert.ok(reviewed[0].get('nurseNotes').length > 0);
+        }
+        return;
       }
-      assert.equal(daily.length, 4);
-      assert.equal(takes.length, 2);
-      assert.equal(daily.find(d => d.id === 'latest').get('notes'), 'Ejemplo 2');
-      assert.equal(takes.find(d => d.id === 'take-1').get('status'), undefined);
-      const lastTake = takes.find(d => d.id === 'take-2');
-      assert.ok(lastTake.get('reviewedAt').toMillis() >= lastTake.get('endedAt').toMillis());
-      for (const docs of [daily, takes]) {
-        const reviewed = docs.filter(d => d.get('status') === 'VALIDATED');
-        assert.equal(reviewed.length, 1);
-        assert.equal(reviewed[0].get('reviewedBy'), teamNurse.uid);
-        assert.ok(reviewed[0].get('reviewedAt') instanceof Timestamp);
-        assert.ok(reviewed[0].get('nurseNotes').length > 0);
+      const records = await read('dailyRecords');
+      const exchanges = await read('exchanges');
+      assert.equal(records.length, 2);
+      assert.equal(exchanges.length, 1);
+      const daily = records.find(d => d.id !== 'foreign');
+      const exchange = exchanges[0];
+      for (const item of [daily, exchange]) {
+        assert.equal(item.get('patientUid'), patient.uid);
+        assert.equal(item.get('patientId'), 'patient001');
+        assert.ok(item.get('createdAt') instanceof Timestamp);
       }
-      return;
-    }
-    const records = await read('dailyRecords');
-    const exchanges = await read('exchanges');
-    assert.equal(records.length, 2);
-    assert.equal(exchanges.length, 1);
-    const daily = records.find(d => d.id !== 'foreign');
-    const exchange = exchanges[0];
-    for (const item of [daily, exchange]) {
-      assert.equal(item.get('patientUid'), patient.uid);
-      assert.equal(item.get('patientId'), 'patient001');
-      assert.ok(item.get('createdAt') instanceof Timestamp);
-    }
-    assert.equal(daily.get('status'), 'PENDING');
-    assert.equal(daily.get('weightKg'), 72.5);
-    assert.equal(daily.get('systolic'), 120);
-    assert.equal(daily.get('diastolic'), 80);
-    assert.equal(daily.get('orificeStatus'), 'GOOD');
-    assert.ok(daily.get('recordedAt') instanceof Timestamp);
-    assert.equal(exchange.get('dailyRecordId'), daily.id);
-    assert.equal(exchange.get('exchangeNumber'), 1);
-    assert.equal(exchange.get('appearance'), 'CLEAR');
-    assert.equal(exchange.get('drainedVolumeMl'), 100.5);
-    assert.ok(exchange.get('endedAt').toMillis() >= exchange.get('startedAt').toMillis());
-    const report = {};
-    for (const item of [...records, exchange]) {
-      report[item.ref.path] = Object.fromEntries(Object.entries(item.data()).map(([key, value]) =>
-        [key, value instanceof Timestamp ? value.toDate().toISOString() : value]));
-    }
-    writeFileSync('.cache/android-persistence.json', JSON.stringify(report, null, 2));
-    console.log('Persistencia verificada. Un registro propio y un intercambio, sin duplicados.');
-  });
+      assert.equal(daily.get('status'), 'PENDING');
+      assert.equal(daily.get('weightKg'), 72.5);
+      assert.equal(daily.get('systolic'), 120);
+      assert.equal(daily.get('diastolic'), 80);
+      assert.equal(daily.get('orificeStatus'), 'GOOD');
+      assert.ok(daily.get('recordedAt') instanceof Timestamp);
+      assert.equal(exchange.get('dailyRecordId'), daily.id);
+      assert.equal(exchange.get('exchangeNumber'), 1);
+      assert.equal(exchange.get('appearance'), 'CLEAR');
+      assert.equal(exchange.get('drainedVolumeMl'), 100.5);
+      assert.ok(exchange.get('endedAt').toMillis() >= exchange.get('startedAt').toMillis());
+      const report = {};
+      for (const item of [...records, exchange]) {
+        report[item.ref.path] = Object.fromEntries(Object.entries(item.data()).map(([key, value]) =>
+          [key, value instanceof Timestamp ? value.toDate().toISOString() : value]));
+      }
+      writeFileSync('.cache/android-persistence.json', JSON.stringify(report, null, 2));
+      console.log('Persistencia verificada. Un registro propio y un intercambio, sin duplicados.');
+    });
+  }
 } finally {
   await env.cleanup();
 }

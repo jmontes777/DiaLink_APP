@@ -52,7 +52,7 @@ private val ChartHeight = 180.dp
 // Registros del periodo elegido, del más antiguo al más reciente para dibujar de izquierda a derecha.
 internal fun recordsInPeriod(records: List<DailyRecord>, period: EvolutionPeriod, nowMillis: Long): List<DailyRecord> {
     val from = period.days?.let { nowMillis - it * DAY_MILLIS }
-    return records.filter { from == null || it.recordedAtMillis >= from }.sortedBy { it.recordedAtMillis }
+    return records.filter { from == null || it.recordedAtMillis in from..nowMillis }.sortedBy { it.recordedAtMillis }
 }
 
 // Escala vertical con un pequeño margen. Si todos los valores son iguales, se abre un intervalo de ±1.

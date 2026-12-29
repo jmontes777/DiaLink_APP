@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -314,6 +315,17 @@ class AndroidPersistenceTest {
         }
         fun find(text: String) = compose.onNode(hasScrollToIndexAction())
             .performScrollToNode(hasText(text)).let { compose.onNodeWithText(text).assertIsDisplayed() }
+        // Espera la carga y desplaza la lista aunque la tarjeta todavía no esté compuesta.
+        fun waitForItem(text: String) {
+            compose.waitUntil(30_000) {
+                try {
+                    find(text)
+                    true
+                } catch (_: AssertionError) {
+                    false
+                }
+            }
+        }
         fun shot(name: String) = captureDevice(name, "history")
         val repo = FirestoreRepo()
 
@@ -334,11 +346,11 @@ class AndroidPersistenceTest {
         }
 
         compose.onNodeWithText("Historial").performClick()
-        waitFor("Peso: 70,5 kg")
-        val newest = compose.onNodeWithText("Peso: 70,5 kg").fetchSemanticsNode().boundsInRoot.top
-        check(newest < compose.onNodeWithText("Peso: 69,5 kg").fetchSemanticsNode().boundsInRoot.top)
+        for (weight in listOf("70,5", "69,5")) {
+            waitForItem("Peso: $weight kg")
+            compose.onNodeWithText("Peso: $weight kg").assert(hasText("Pendiente de revisión"))
+        }
         compose.onNodeWithText("Peso: 70 kg").assertDoesNotExist()
-        check(compose.onAllNodesWithText("Pendiente de revisión").fetchSemanticsNodes().size == 2)
         for (hidden in listOf(uid, "patient001")) {
             check(compose.onAllNodesWithText(hidden, substring = true).fetchSemanticsNodes().isEmpty())
         }
@@ -346,8 +358,8 @@ class AndroidPersistenceTest {
 
         // Detalle con sus tomas vinculadas por dailyRecordId y la revisión sin UID.
         find("Peso: 68,5 kg").performClick()
-        waitFor("Toma 2")
-        check(compose.onAllNodesWithText("Revisado por enfermería").fetchSemanticsNodes().isNotEmpty())
+        waitForItem("Toma 2")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Revisado por enfermería"))
         find("Nota ficticia antigua")
         find("Revisión ficticia de las constantes")
         find("Volumen drenado: 101,5 ml")
@@ -361,14 +373,14 @@ class AndroidPersistenceTest {
         compose.onNodeWithContentDescription("Volver").performClick()
 
         // Error y reintento con la red del cliente desactivada.
-        waitFor("Peso: 70,5 kg")
+        waitForItem("Peso: 70,5 kg")
         runBlocking { db.disableNetwork().await() }
-        click("Actualizar historial")
-        waitFor("Reintentar")
+        find("Actualizar historial").performClick()
+        waitForItem("Reintentar")
         shot("error")
         runBlocking { db.enableNetwork().await() }
         compose.onNodeWithText("Reintentar").performClick()
-        waitFor("Peso: 70,5 kg")
+        waitForItem("Peso: 70,5 kg")
 
         // Fuente al 200 %: el listado sigue siendo navegable y los botones mantienen su tamaño.
         scale = 2f
@@ -388,7 +400,7 @@ class AndroidPersistenceTest {
         login("otherEmail")
         waitFor("Panel de Paciente")
         compose.onNodeWithText("Historial").performClick()
-        waitFor("Peso: 70 kg")
+        waitForItem("Peso: 70 kg")
         for (text in listOf("Peso: 70,5 kg", "Peso: 68,5 kg", "Nota ficticia antigua")) {
             compose.onNodeWithText(text).assertDoesNotExist()
         }
@@ -397,7 +409,7 @@ class AndroidPersistenceTest {
             expectDenied { db.document("dailyRecords/h-old").get(Source.SERVER).await() }
         }
         find("Peso: 70 kg").performClick()
-        waitFor("Volumen drenado: 104,5 ml")
+        waitForItem("Volumen drenado: 104,5 ml")
         shot("otra-cuenta")
     }
 

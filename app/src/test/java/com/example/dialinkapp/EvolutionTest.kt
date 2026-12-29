@@ -53,6 +53,17 @@ class EvolutionTest {
     }
 
     @Test
+    fun weekAndMonthIncludeBothBoundsButExcludeFutureMeasurements() {
+        val current = record("current", 0)
+        val future = current.copy(id = "future", recordedAtMillis = now + 1)
+        for (period in listOf(EvolutionPeriod.WEEK, EvolutionPeriod.MONTH)) {
+            val first = record("first", checkNotNull(period.days).toLong())
+            val readings = listOf(future, current, first)
+            assertEquals(listOf(first, current), recordsInPeriod(readings, period, now))
+        }
+    }
+
+    @Test
     fun emptyPeriodHasNoRecords() {
         assertEquals(emptyList<DailyRecord>(), recordsInPeriod(listOf(record("antiguo", 90)), EvolutionPeriod.WEEK, now))
     }
