@@ -5,6 +5,7 @@ const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestor
 const hour = 60 * 60 * 1000;
 const maxRegenerationsPerHour = 3;
 const requestIdPattern = /^[a-zA-Z0-9_-]{1,128}$/;
+const codeAlphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 async function listNurses(uid, body, response) {
   const result = await getFirestore().collection('users')
@@ -18,10 +19,16 @@ async function listNurses(uid, body, response) {
   return response.json({ nurses });
 }
 
-function validDocument(value) {
-  if (!/^(?:\d{8}|[XYZ]\d{7})[A-Z]$/.test(value)) return false;
+function normalizeDocument(input) {
+  const value = input.replace(/[ -]/g, '').toUpperCase();
+  if (!/^(?:\d{8}|[XYZ]\d{7})[A-Z]$/.test(value)) return null;
   const number = value.slice(0, -1).replace(/^[XYZ]/, letter => 'XYZ'.indexOf(letter));
-  return 'TRWAGMYFPDXBNJZSQVHLCKE'[Number(number) % 23] === value.at(-1);
+  return 'TRWAGMYFPDXBNJZSQVHLCKE'[Number(number) % 23] === value.at(-1) ? value : null;
+}
+
+function validEmail(email) {
+  return typeof email === 'string' && email.length <= 254 &&
+    /^[a-z0-9_%+'-]+(?:\.[a-z0-9_%+'-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(email);
 }
 
 function normalizeAdmission(body) {
@@ -32,15 +39,14 @@ function normalizeAdmission(body) {
   const { requestId, birthDate, nurseId } = body;
   const name = body.name.trim();
   const surname = body.surname.trim();
-  const documentNumber = body.documentNumber.replace(/[ -]/g, '').toUpperCase();
+  const documentNumber = normalizeDocument(body.documentNumber);
   const email = body.email.trim().toLowerCase();
   const phone = body.phone.replace(/[ -]/g, '');
   const validName = /^[\p{L}\p{M} .’'-]{1,120}$/u;
   if (![name, surname].every(value => validName.test(value) && /\p{L}/u.test(value))) return null;
-  if (!requestIdPattern.test(requestId) || !validDocument(documentNumber)) return null;
+  if (!requestIdPattern.test(requestId) || !documentNumber) return null;
   if (!nurseId.trim() || nurseId.length > 128 || /[/\x00-\x1f]|^\.{1,2}$|^__.*__$/.test(nurseId)) return null;
-  if (!/^\+?[0-9]{7,15}$/.test(phone) || email.length > 254 ||
-      !/^[a-z0-9_%+'-]+(?:\.[a-z0-9_%+'-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(email)) return null;
+  if (!/^\+?[0-9]{7,15}$/.test(phone) || !validEmail(email)) return null;
 
   // Fecha civil de Madrid. Guardamos el día elegido a medianoche UTC.
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(new Date());
@@ -56,8 +62,7 @@ function mac(key, ...values) {
 
 function generateCode() {
   // 26 símbolos de 5 bits independientes. Evitamos letras ambiguas.
-  const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-  return Array.from(randomBytes(26), byte => alphabet[byte % 32]).join('');
+  return Array.from(randomBytes(26), byte => codeAlphabet[byte % 32]).join('');
 }
 
 function validKeys() {
@@ -158,7 +163,7 @@ function pendingStatus(file, activation, now) {
   if (activation.state === 'LINKING' || activation.state === 'AWAITING_EMAIL') return activation.state;
   // No reparar automáticamente una vinculación parcial o un estado desconocido.
   if (activation.state !== 'ISSUED' || !(activation.expiresAt instanceof Timestamp) ||
-      !/^[a-f0-9]{64}$/.test(activation.codeMac) || 'consumedAt' in activation ||
+      typeof activation.codeMac !== 'string' || !/^[a-f0-9]{64}$/.test(activation.codeMac) || 'consumedAt' in activation ||
       'reservedUid' in activation || 'operationId' in activation || 'completedAt' in activation) return null;
   return now >= activation.expiresAt.toMillis() ? 'EXPIRED' : 'VALID';
 }
@@ -228,4 +233,7 @@ async function regenerateCode(uid, body, response) {
   return sendResult(response, result, code);
 }
 
-module.exports = { createPreAdmission, listNurses, listPendingPatients, regenerateCode };
+module.exports = {
+  createPreAdmission, listNurses, listPendingPatients, regenerateCode,
+  normalizeDocument, validEmail, validKeys, mac, codeAlphabet, pendingStatus, hour,
+};

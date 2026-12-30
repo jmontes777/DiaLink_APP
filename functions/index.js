@@ -3,6 +3,7 @@ const { initializeApp, getApps } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
 const { createPreAdmission, listNurses, listPendingPatients, regenerateCode } = require('./preAdmission');
+const { redeemCode } = require('./redemption');
 
 // Comprobar el entorno antes de abrir cualquier conexión de Admin SDK.
 function isLocalBackend() {
@@ -12,16 +13,25 @@ function isLocalBackend() {
     && process.env.FIRESTORE_EMULATOR_HOST === '127.0.0.1:8080';
 }
 
-async function professionalRequest(request, response, operation) {
+function prepareRequest(request, response) {
   response.set('Cache-Control', 'no-store');
-  if (!isLocalBackend()) return response.sendStatus(503);
-  if (request.method !== 'POST') return response.set('Allow', 'POST').sendStatus(405);
+  if (!isLocalBackend()) {
+    response.sendStatus(503);
+    return false;
+  }
+  if (request.method !== 'POST') {
+    response.set('Allow', 'POST').sendStatus(405);
+    return false;
+  }
+  if (getApps().length === 0) initializeApp({ projectId: 'demo-dialink' });
+  return true;
+}
 
-  const token = request.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[1];
-  if (!token) return response.sendStatus(401);
-
+async function professionalRequest(request, response, operation) {
   try {
-    if (getApps().length === 0) initializeApp({ projectId: 'demo-dialink' });
+    if (!prepareRequest(request, response)) return;
+    const token = request.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[1];
+    if (!token) return response.sendStatus(401);
     // Comprobar también si la cuenta está deshabilitada o la sesión revocada.
     const { uid } = await getAuth().verifyIdToken(token, true);
     const profile = await getFirestore().collection('users').doc(uid).get();
@@ -45,3 +55,18 @@ exports.listNurses = onRequest((req, res) => professionalRequest(req, res, listN
 exports.createPreAdmission = onRequest((req, res) => professionalRequest(req, res, createPreAdmission));
 exports.listPendingPatients = onRequest((req, res) => professionalRequest(req, res, listPendingPatients));
 exports.regenerateCode = onRequest((req, res) => professionalRequest(req, res, regenerateCode));
+
+exports.redeemCode = onRequest(async (req, res) => {
+  try {
+    if (!prepareRequest(req, res)) return;
+    // En el emulador solo confiamos en la conexión local, nunca en cabeceras del cliente.
+    const origin = req.socket.remoteAddress || 'local';
+    if (req.is('application/json') && await redeemCode(req.body, origin)) {
+      return res.json({ next: 'SIGN_IN_TO_VERIFY_EMAIL' });
+    }
+    return res.status(400).json({ error: 'REDEMPTION_FAILED' });
+  } catch {
+    // No exponer detalles de Auth, Firestore ni el cuerpo de la petición.
+    return res.sendStatus(503);
+  }
+});

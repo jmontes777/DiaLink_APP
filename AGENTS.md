@@ -159,13 +159,20 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 
 - [T-15.4](T-15.4.md) incorpora `listPendingPatients` y `regenerateCode` para el nefrólogo activo asignado. El listado devuelve `VALID`, `EXPIRED`, `LINKING` o `AWAITING_EMAIL`. Los dos primeros son estados de presentación derivados de `ISSUED` y la hora del servidor.
 - Tras confirmar, enviar `patientId`, la `version` del listado y un `requestId` nuevo por operación. Solo 201 entrega el nuevo código. Reutilizar la misma petición si se pierde la respuesta. Un 200 reconoce la última regeneración sin revelar el secreto. Ante 409, actualizar el listado.
-- Límite aprobado en T-15.5 de tres regeneraciones por ficha en una hora móvil (429). La transacción conserva los intentos y bloqueos, sustituye el verificador y aumenta la versión. No regenerar si se inició la vinculación. El canje sigue pendiente.
+- Límite aprobado en T-15.5 de tres regeneraciones por ficha en una hora móvil (429). La transacción conserva los intentos y bloqueos, sustituye el verificador y aumenta la versión. No regenerar si se inició la vinculación.
 
 ### Pantallas de prealta hospitalaria (T-15.5)
 
 - [T-15.5](T-15.5.md) integra la prealta y las pendientes desde Inicio de nefrología. El ViewModel pertenece a la entrada de navegación del profesional. Mostrar el código solo tras un 201 y mantenerlo únicamente en memoria hasta salir. Un 200 reconoce una operación anterior sin recuperar el secreto.
 - Solo preparar el borrador externo tras la prealta con el correo confirmado. El listado de pendientes no proporciona correo. Tras regenerar, entregar en consulta o copiar a petición. No capturar el código ni enviar mensajes reales.
 - Con el AVD Pixel_8, las claves locales de T-15.3 y los demás modos desactivados, usar `$env:DIALINK_ADMISSION_ONLY = '1'`, ejecutar `npm.cmd run test:android` y retirar la variable con `Remove-Item Env:DIALINK_ADMISSION_ONLY`. El ejecutor inicia Auth, Firestore y Functions en demo-dialink. Solo la copia temporal permite HTTP local. Mantener el manifiesto distribuido sin excepciones.
+
+### Canje local de pacientes (T-16.1)
+
+- [T-16.1](T-16.1.md) añade `redeemCode` por POST sin sesión en `demo-dialink`. Enviar solo `documentNumber`, `code` y `password` en JSON. El correo procede de la ficha. Un 200 indica que hay que iniciar sesión para verificar el correo. Un 400 es genérico también para documentos desconocidos, bloqueos y códigos consumidos.
+- Parámetros provisionales de pruebas · Contraseña de 12 a 128 caracteres, 6 intentos por documento en 15 minutos y 60 por origen en un minuto. Desde el tercer código erróneo hay una espera progresiva de 30 segundos a 15 minutos. Las referencias privadas `attempts_` y `origin_` usan HMAC y no se reinician al regenerar.
+- Al consumir, la transacción pasa de `ISSUED` a `LINKING`, reserva `operationId` y `reservedUid`, registra `consumedAt` y elimina `codeMac`. Solo el ganador crea la cuenta en Auth fuera de la transacción. Tras confirmarla, otra transacción pasa a `AWAITING_EMAIL`. La ficha sigue con `uid = null` y `accountActivated = false`, sin crear perfil.
+- Si se pierde la respuesta, no repetir el alta a ciegas. Seguir la recuperación administrativa de T-16.1 por operación y UID. No vincular por correo ni reabrir códigos consumidos. Quedan pendientes las pantallas, la verificación del correo y `completeActivation`. Probar con `npm.cmd run test:backend`.
 
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
@@ -226,7 +233,7 @@ Objetivo WCAG 2.1 AA aplicado al contexto móvil y buenas prácticas Android. Co
 
 Las tareas 01, 01.1 y 01.2 corrigieron el acceso provisional, separaron `FirestoreRepo` y limitaron las rutas a la sesión autorizada. `SignUpPage.kt` sigue siendo provisional. Enfermería dispone de revisión, derivación y consulta de resoluciones, y nefrología de un panel de consulta y resolución de incidencias. El estado de la configuración remota, las colecciones y las reglas de Firebase debe verificarse con el equipo.
 
-El backend local se ha aprobado para T-15. Mantener el aislamiento de Firebase remoto y definir el aprovisionamiento de profesionales antes de implementar su registro.
+El backend local se ha aprobado para T-15 y el canje de T-16.1. Mantener el aislamiento de Firebase remoto y definir el aprovisionamiento de profesionales antes de implementar su registro.
 
 ## 9. Requisitos mínimos obligatorios de la asignatura
 

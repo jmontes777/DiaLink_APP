@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { parseEnv } from 'node:util';
 import { after, before, test } from 'node:test';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
@@ -14,6 +15,17 @@ assert.equal(process.env.GCLOUD_PROJECT, projectId);
 assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9099');
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080');
 const endpoint = 'http://127.0.0.1:5001/demo-dialink/us-central1/';
+const fromFunctions = createRequire(new URL('../functions/index.js', import.meta.url));
+const { initializeApp, deleteApp } = fromFunctions('firebase-admin/app');
+const { getAuth } = fromFunctions('firebase-admin/auth');
+const { getFirestore, Timestamp: AdminTimestamp } = fromFunctions('firebase-admin/firestore');
+const { redeemCode } = fromFunctions('./redemption');
+const adminApp = initializeApp({ projectId });
+const adminDb = getFirestore();
+const auth = getAuth();
+const keys = parseEnv(readFileSync('functions/.env.local', 'utf8'));
+process.env.IDENTITY_KEY = keys.IDENTITY_KEY;
+process.env.CODE_KEY = keys.CODE_KEY;
 let environment;
 let session;
 
@@ -31,6 +43,7 @@ before(async () => {
   session = await result.json();
 });
 after(async () => environment?.cleanup());
+after(async () => deleteApp(adminApp));
 
 function post(operation, body, token = session.idToken) {
   return fetch(endpoint + operation, {
@@ -150,7 +163,6 @@ test('dos envíos simultáneos de la misma prealta emiten un solo código y el r
     assert.equal(activation.issuedBy, session.localId);
     assert.equal(activation.expiresAt.toMillis() - activation.issuedAt.toMillis(), 48 * 3600000);
     assert.equal(activation.expiresAt.toMillis(), Date.parse(result.expiresAt));
-    const keys = parseEnv(readFileSync('functions/.env.local', 'utf8'));
     const expected = createHmac('sha256', Buffer.from(keys.CODE_KEY, 'hex'))
       .update(JSON.stringify([patientId, 1, code])).digest('hex');
     assert.ok(activation.codeMac === expected);
@@ -275,7 +287,6 @@ test('una carrera regenera una sola vez, invalida el código anterior y protege 
     assert.equal(record.version, 2);
     assert.equal(record.expiresAt.toMillis() - record.issuedAt.toMillis(), 48 * 3600000);
     assert.equal(record.expiresAt.toMillis(), Date.parse(result.expiresAt));
-    const keys = parseEnv(readFileSync('functions/.env.local', 'utf8'));
     const verifier = (version, value) => createHmac('sha256', Buffer.from(keys.CODE_KEY, 'hex'))
       .update(JSON.stringify([patientId, version, value])).digest('hex');
     assert.ok(record.codeMac === verifier(2, code));
@@ -313,4 +324,224 @@ test('limita por ficha, admite códigos caducados y revoca el acceso tras reasig
   });
   assert.equal((await regenerate(5)).status, 403);
   assert.ok(!(await pendingPatients()).some(row => row.patientId === patientId));
+});
+
+async function newAdmission(number) {
+  const documentNumber = 'X' + String(number).padStart(7, '0') + 'TRWAGMYFPDXBNJZSQVHLCKE'[number % 23];
+  const email = 'patient' + number + '@example.invalid';
+  const response = await create({ documentNumber, email, requestId: randomUUID() });
+  assert.equal(response.status, 201);
+  const { patientId: id, code } = await response.json();
+  return {
+    id, email, body: { documentNumber, code, password: randomUUID() },
+    file: adminDb.doc('patients/' + id), record: adminDb.doc('activations/patient_' + id),
+  };
+}
+
+function redeem(body) {
+  return post('redeemCode', body, null);
+}
+
+async function deniedRedemption(body) {
+  const response = await redeem(body);
+  assert.equal(response.status, 400);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await response.json(), { error: 'REDEMPTION_FAILED' });
+}
+
+function privateRef(purpose, value) {
+  const digest = createHmac('sha256', Buffer.from(keys.IDENTITY_KEY, 'hex'))
+    .update(JSON.stringify([purpose, value])).digest('hex');
+  return adminDb.doc('activations/' + purpose + '_' + digest);
+}
+
+async function signIn(email, password) {
+  const result = await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-dialink', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, returnSecureToken: true }),
+  });
+  assert.equal(result.status, 200);
+  return result.json();
+}
+
+test('solo un canje simultáneo crea la cuenta y la sesión real sigue sin permisos clínicos', async () => {
+  const { id, email, file, record, body } = await newAdmission(10);
+  const original = (await file.get()).data();
+  body.code = body.code.toLowerCase().replaceAll('-', ' ');
+  body.documentNumber = ' x-0000010-x ';
+  const pair = await Promise.all([redeem(body), redeem(body)]);
+  assert.deepEqual(pair.map(r => r.status).sort(), [200, 400]);
+  const success = pair.find(r => r.status === 200);
+  assert.equal(success.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await success.json(), { next: 'SIGN_IN_TO_VERIFY_EMAIL' });
+  await deniedRedemption({ ...body, password: randomUUID() });
+  assert.equal((await regenerate(1, randomUUID(), id)).status, 409);
+
+  const activation = (await record.get()).data();
+  assert.equal(activation.state, 'AWAITING_EMAIL');
+  assert.ok(activation.operationId && activation.consumedAt && !('codeMac' in activation));
+  assert.deepEqual((await file.get()).data(), original);
+  const patient = await signIn(email, body.password);
+  assert.equal(patient.localId, activation.reservedUid);
+  assert.equal((await auth.getUser(patient.localId)).emailVerified, false);
+  assert.equal((await adminDb.doc('users/' + patient.localId).get()).exists, false);
+  assert.equal((await checkSession(patient.idToken)).status, 403);
+  await adminDb.doc('dailyRecords/pending').set({ patientId: id, patientUid: patient.localId });
+  const base = 'http://127.0.0.1:8080/v1/projects/demo-dialink/databases/(default)/documents/';
+  for (const path of [file.path, record.path, 'dailyRecords/pending']) {
+    const result = await fetch(base + path, { headers: { Authorization: 'Bearer ' + patient.idToken } });
+    assert.equal(result.status, 403);
+  }
+  const saved = JSON.stringify((await adminDb.collection('activations').get()).docs.map(row => [row.id, row.data()]));
+  for (const secret of [body.password, body.documentNumber, 'X0000010X', body.code, body.code.replaceAll(' ', '').toUpperCase()]) {
+    assert.ok(!saved.includes(secret));
+  }
+});
+
+test('valida contraseña, documento y código antes de consumir y rechaza campos elegidos por el cliente', async () => {
+  const { body, record } = await newAdmission(11);
+  for (const change of [
+    { password: 'a'.repeat(11) }, { password: ' '.repeat(12) }, { password: 'a'.repeat(129) },
+    { password: null }, { documentNumber: '00000000R' }, { code: 'I'.repeat(26) },
+    { email: 'other@example.invalid' }, { uid: 'other' }, { role: 'PATIENT' }, { version: 1 },
+  ]) await deniedRedemption({ ...body, ...change });
+  assert.equal((await record.get()).get('failedAttempts'), 0);
+  assert.equal((await redeem(body)).status, 200);
+});
+
+test('rechaza la versión manipulada, el código anterior y un código caducado de 48 horas', async () => {
+  const { id, record, body } = await newAdmission(12);
+  await record.update({ version: 2 });
+  await deniedRedemption(body);
+  await record.update({ version: 1 });
+  const result = await regenerate(1, randomUUID(), id);
+  assert.equal(result.status, 201);
+  await deniedRedemption(body);
+  const { code } = await result.json();
+  const now = Date.now();
+  await record.update({
+    issuedAt: AdminTimestamp.fromMillis(now - 48 * 3600000), expiresAt: AdminTimestamp.fromMillis(now),
+  });
+  await deniedRedemption({ ...body, code });
+  assert.equal((await record.get()).get('state'), 'ISSUED');
+});
+
+test('el canje y la regeneración de la misma versión se excluyen mutuamente', async () => {
+  const { id, body, record } = await newAdmission(13);
+  const [claim, renewal] = await Promise.all([redeem(body), regenerate(1, randomUUID(), id)]);
+  if (claim.status === 200) {
+    assert.equal(renewal.status, 409);
+  } else {
+    assert.equal(claim.status, 400);
+    assert.equal(renewal.status, 201);
+    assert.equal((await redeem({ ...body, code: (await renewal.json()).code })).status, 200);
+  }
+  assert.equal((await record.get()).get('state'), 'AWAITING_EMAIL');
+});
+
+test('exige ficha libre, ambas reservas y equipo activo antes de consumir', async () => {
+  const { id, email, file, record, body } = await newAdmission(14);
+  for (const ref of [privateRef('dni', body.documentNumber), privateRef('email', email)]) {
+    await ref.update({ patientId: 'other' });
+    await deniedRedemption(body);
+    await ref.update({ patientId: id });
+  }
+  await file.update({ uid: 'other' });
+  await deniedRedemption(body);
+  await file.update({ uid: null, nurseId: 'inactive' });
+  await deniedRedemption(body);
+  await file.update({ nurseId: admission.nurseId, nephrologistId: 'assigned' });
+  await deniedRedemption(body);
+  assert.equal((await record.get()).get('state'), 'ISSUED');
+});
+
+test('un correo ocupado deja la operación en revisión y conserva la cuenta anterior', async () => {
+  const { email, body, record } = await newAdmission(15);
+  const password = randomUUID();
+  const previous = await auth.createUser({ email, password });
+  await deniedRedemption(body);
+  const activation = (await record.get()).data();
+  assert.equal(activation.state, 'LINKING');
+  assert.notEqual(activation.reservedUid, previous.uid);
+  assert.equal((await signIn(email, password)).localId, previous.uid);
+  await assert.rejects(auth.getUser(activation.reservedUid), { code: 'auth/user-not-found' });
+});
+
+test('una caída antes o después del alta en Auth no permite otro consumo ni concede acceso', async t => {
+  const createUser = auth.createUser.bind(auth);
+  for (const afterCreation of [false, true]) {
+    const { email, id, body, file, record } = await newAdmission(afterCreation ? 17 : 16);
+    // Interrumpir solo el proceso de prueba. No hay interruptores de fallo en la función HTTP.
+    const failure = t.mock.method(auth, 'createUser', async properties => {
+      if (afterCreation) await createUser(properties);
+      throw new Error('Interrupción simulada');
+    });
+    await assert.rejects(redeemCode(body, 'local-test'), /Interrupción simulada/);
+    failure.mock.restore();
+    const operation = (await record.get()).data();
+    assert.equal(operation.state, 'LINKING');
+    assert.ok(operation.operationId && operation.reservedUid && operation.consumedAt && !('codeMac' in operation));
+    await deniedRedemption(body);
+    assert.equal((await regenerate(1, randomUUID(), id)).status, 409);
+    assert.deepEqual((await record.get()).data(), operation);
+    assert.equal((await file.get()).get('uid'), null);
+    assert.equal((await file.get()).get('accountActivated'), false);
+    assert.equal((await adminDb.doc('users/' + operation.reservedUid).get()).exists, false);
+    if (afterCreation) {
+      assert.equal((await signIn(email, body.password)).localId, operation.reservedUid);
+    } else {
+      await assert.rejects(auth.getUserByEmail(email), { code: 'auth/user-not-found' });
+    }
+  }
+});
+
+test('si cambia la operación entre Auth y Firestore, la confirmación no la sobrescribe', async t => {
+  const { body, record } = await newAdmission(18);
+  const createUser = auth.createUser.bind(auth);
+  const changedId = randomUUID();
+  t.mock.method(auth, 'createUser', async properties => {
+    const account = await createUser(properties);
+    await record.update({ operationId: changedId });
+    return account;
+  });
+  assert.equal(await redeemCode(body, 'local-test'), false);
+  const current = (await record.get()).data();
+  assert.equal(current.operationId, changedId);
+  assert.equal(current.state, 'LINKING');
+});
+
+test('cuenta errores concurrentes, aplica espera progresiva y la conserva al regenerar', async () => {
+  const { body, record, id } = await newAdmission(19);
+  const wrong = { ...body, code: (body.code[0] === '0' ? '1' : '0') + body.code.slice(1) };
+  await Promise.all([deniedRedemption(wrong), deniedRedemption(wrong)]);
+  const start = Date.now();
+  await deniedRedemption(wrong);
+  const blocked = (await record.get()).data();
+  assert.equal(blocked.failedAttempts, 3);
+  assert.ok(blocked.blockedUntil.toMillis() >= start + 30000);
+  const renewal = await regenerate(1, randomUUID(), id);
+  assert.equal(renewal.status, 201);
+  const { code } = await renewal.json();
+  await deniedRedemption({ ...body, code });
+  await record.update({ blockedUntil: AdminTimestamp.fromMillis(Date.now() - 1) });
+  const next = Date.now();
+  await deniedRedemption(wrong);
+  assert.ok((await record.get()).get('blockedUntil').toMillis() >= next + 60000);
+});
+
+test('limita también documentos desconocidos y el volumen por origen antes de buscar la ficha', async () => {
+  const { body } = await newAdmission(20);
+  const unknown = { ...body, documentNumber: '00000001R' };
+  const attempts = privateRef('attempts', unknown.documentNumber);
+  for (let i = 0; i < 7; i++) await deniedRedemption(unknown);
+  assert.equal((await attempts.get()).get('attempts').length, 6);
+  const current = privateRef('attempts', body.documentNumber);
+  const now = AdminTimestamp.now();
+  await current.set({ attempts: Array(6).fill(now) });
+  await deniedRedemption(body);
+  await current.set({ attempts: Array(6).fill(AdminTimestamp.fromMillis(Date.now() - 15 * 60000)) });
+  const source = privateRef('origin', 'local-test');
+  await source.set({ attempts: Array(60).fill(now) });
+  assert.equal(await redeemCode(body, 'local-test'), false);
+  assert.equal((await redeem(body)).status, 200);
 });
