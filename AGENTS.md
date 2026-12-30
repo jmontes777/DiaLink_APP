@@ -153,7 +153,19 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - [T-15.3](T-15.3.md) añade `listNurses` y `createPreAdmission` para nefrología activa. Usar `node functions/prepare-secrets.js` una sola vez si falta `functions/.env.local` en una instalación nueva. No sustituir claves con reservas existentes.
 - Enviar la fecha civil como `YYYY-MM-DD`. La ficha conserva `birthDate` como Timestamp a medianoche UTC. El responsable procede del token. La transacción comprueba ambos perfiles y crea la ficha pendiente, las dos reservas, la referencia privada de solicitud y la activación `ISSUED`.
 - Generar un `requestId` aleatorio por formulario confirmado y conservarlo para los reintentos. Solo HTTP 201 entrega el código. HTTP 200 confirma una petición previa sin revelar el código. Un conflicto devuelve 409. No registrar el cuerpo de peticiones ni respuestas.
-- La unicidad por documento en fichas históricas requiere reservas previas. Antes de mezclar datos antiguos, realizar el cotejo aprobado en T-15.1. El canje, la regeneración y el listado de pendientes siguen fuera de esta entrega.
+- La unicidad por documento en fichas históricas requiere reservas previas. Antes de mezclar datos antiguos, realizar el cotejo aprobado en T-15.1.
+
+### Pendientes y regeneración local (T-15.4)
+
+- [T-15.4](T-15.4.md) incorpora `listPendingPatients` y `regenerateCode` para el nefrólogo activo asignado. El listado devuelve `VALID`, `EXPIRED`, `LINKING` o `AWAITING_EMAIL`. Los dos primeros son estados de presentación derivados de `ISSUED` y la hora del servidor.
+- Tras confirmar, enviar `patientId`, la `version` del listado y un `requestId` nuevo por operación. Solo 201 entrega el nuevo código. Reutilizar la misma petición si se pierde la respuesta. Un 200 reconoce la última regeneración sin revelar el secreto. Ante 409, actualizar el listado.
+- Límite aprobado en T-15.5 de tres regeneraciones por ficha en una hora móvil (429). La transacción conserva los intentos y bloqueos, sustituye el verificador y aumenta la versión. No regenerar si se inició la vinculación. El canje sigue pendiente.
+
+### Pantallas de prealta hospitalaria (T-15.5)
+
+- [T-15.5](T-15.5.md) integra la prealta y las pendientes desde Inicio de nefrología. El ViewModel pertenece a la entrada de navegación del profesional. Mostrar el código solo tras un 201 y mantenerlo únicamente en memoria hasta salir. Un 200 reconoce una operación anterior sin recuperar el secreto.
+- Solo preparar el borrador externo tras la prealta con el correo confirmado. El listado de pendientes no proporciona correo. Tras regenerar, entregar en consulta o copiar a petición. No capturar el código ni enviar mensajes reales.
+- Con el AVD Pixel_8, las claves locales de T-15.3 y los demás modos desactivados, usar `$env:DIALINK_ADMISSION_ONLY = '1'`, ejecutar `npm.cmd run test:android` y retirar la variable con `Remove-Item Env:DIALINK_ADMISSION_ONLY`. El ejecutor inicia Auth, Firestore y Functions en demo-dialink. Solo la copia temporal permite HTTP local. Mantener el manifiesto distribuido sin excepciones.
 
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.

@@ -2,7 +2,7 @@ const { onRequest } = require('firebase-functions/v2/https');
 const { initializeApp, getApps } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
-const { createPreAdmission, listNurses } = require('./preAdmission');
+const { createPreAdmission, listNurses, listPendingPatients, regenerateCode } = require('./preAdmission');
 
 // Comprobar el entorno antes de abrir cualquier conexión de Admin SDK.
 function isLocalBackend() {
@@ -43,3 +43,5 @@ async function professionalRequest(request, response, operation) {
 exports.checkProfessionalSession = onRequest((req, res) => professionalRequest(req, res));
 exports.listNurses = onRequest((req, res) => professionalRequest(req, res, listNurses));
 exports.createPreAdmission = onRequest((req, res) => professionalRequest(req, res, createPreAdmission));
+exports.listPendingPatients = onRequest((req, res) => professionalRequest(req, res, listPendingPatients));
+exports.regenerateCode = onRequest((req, res) => professionalRequest(req, res, regenerateCode));

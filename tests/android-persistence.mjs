@@ -15,6 +15,7 @@ assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9099');
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080');
 const firebaseOnly = process.argv.includes('--firebase-only');
 const doctorOnly = process.env.DIALINK_DOCTOR_ONLY === '1';
+const admissionOnly = process.env.DIALINK_ADMISSION_ONLY === '1';
 assert.ok(!firebaseOnly || doctorOnly);
 const adb = (...args) => {
   const result = spawnSync(process.env.DIALINK_ADB, ['-s', 'emulator-5584', ...args],
@@ -56,7 +57,7 @@ const inactiveNurse = await account();
 const recordsOnly = process.env.DIALINK_RECORDS_ONLY === '1';
 // M-01: modo independiente para el historial del paciente (solo lectura).
 const historyOnly = process.env.DIALINK_HISTORY_ONLY === '1';
-assert.ok([recordsOnly, historyOnly, doctorOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
+assert.ok([recordsOnly, historyOnly, doctorOnly, admissionOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
 const secondDoctor = doctorOnly ? await account() : null;
 const doctorApp = doctorOnly ? initializeApp({ projectId, apiKey: 'demo-dialink-only' }, 'doctor-test') : null;
 const env = await initializeTestEnvironment({ projectId, firestore: { host: '127.0.0.1', port: 8080 } });
@@ -236,7 +237,7 @@ try {
   }
 
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
-  const journeys = firebaseOnly ? [] : doctorOnly ? ['doctorJourney'] : historyOnly ? ['historyJourney']
+  const journeys = firebaseOnly ? [] : admissionOnly ? ['admissionJourney'] : doctorOnly ? ['doctorJourney'] : historyOnly ? ['historyJourney']
     : recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
   for (const journey of journeys) {
     console.log(`Ejecutando ${journey} en demo-dialink`);
@@ -247,7 +248,10 @@ try {
       '-e', 'teamEmail', teamNurse.email, '-e', 'emptyEmail', emptyNurse.email,
       '-e', 'inactiveEmail', inactiveNurse.email, '-e', 'otherEmail', other.email, '-e', 'password', password,
       'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
-    console.log(result.replaceAll(password, '[oculto]').replace(/[\w-]+@example\.invalid/g, '[ficticio]'));
+    if (admissionOnly) {
+      // Evitar volcados del árbol de Compose con campos o códigos.
+      console.log(result.split('\n').filter(line => /AndroidPersistenceTest\.kt:\d+|OK \(1 test\)/.test(line)).join('\n'));
+    } else console.log(result.replaceAll(password, '[oculto]').replace(/[\w-]+@example\.invalid/g, '[ficticio]'));
     if (result.includes('Process crashed')) {
       // Mostrar solo tipos de excepción y ubicaciones de código, sin mensajes ni datos del usuario.
       const crash = adb('logcat', '-b', 'crash', '-d', '-v', 'raw', 'AndroidRuntime:E', '*:S');
@@ -281,6 +285,21 @@ try {
       console.log(panel);
       assert.match(panel, /OK \(2 tests\)/);
     }
+  } else if (admissionOnly) {
+    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/admission', resolve('.cache'));
+    await env.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      const patients = await getDocsFromServer(query(collection(db, 'patients'), where('email', '==', 'alta@example.invalid')));
+      assert.equal(patients.size, 1);
+      const patient = patients.docs[0];
+      assert.equal(patient.get('nurseId'), teamNurse.uid);
+      assert.equal(patient.get('nephrologistId'), doctor.uid);
+      assert.equal(patient.get('accountActivated'), false);
+      const activation = await getDocFromServer(doc(db, 'activations', 'patient_' + patient.id));
+      assert.equal(activation.get('version'), 2);
+      assert.equal(activation.get('state'), 'ISSUED');
+    });
+    console.log('Prealta y regeneración verificadas. Capturas sin código en .cache/admission.');
   } else if (historyOnly) {
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/history', resolve('.cache'));
     // El historial es de solo lectura: los registros y las incidencias no cambian.

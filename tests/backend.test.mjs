@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
   collection, deleteDoc, doc, getDocFromServer, getDocsFromServer,
-  setDoc, setLogLevel, updateDoc,
+  setDoc, setLogLevel, Timestamp, updateDoc,
 } from 'firebase/firestore';
 
 const projectId = 'demo-dialink';
@@ -74,13 +74,15 @@ function create(changes = {}) {
   return post('createPreAdmission', { ...admission, ...changes });
 }
 
-test('solo nefrología activa puede consultar el selector y crear fichas', async () => {
+test('solo nefrología activa puede consultar, crear prealtas o regenerar códigos', async () => {
   for (const [role, active] of [['NURSE', true], ['PATIENT', true], ['NEPHROLOGIST', false], ['NEPHROLOGIST', 'true']]) {
     await environment.withSecurityRulesDisabled(async context => {
       await setDoc(doc(context.firestore(), 'users', session.localId), { role, active });
     });
     assert.equal((await post('listNurses', {})).status, 403);
     assert.equal((await create()).status, 403);
+    assert.equal((await post('listPendingPatients', {})).status, 403);
+    assert.equal((await post('regenerateCode', {})).status, 403);
   }
   await environment.withSecurityRulesDisabled(async context => {
     const db = context.firestore();
@@ -111,6 +113,7 @@ test('valida campos, fecha real, letra y asignación sin aceptar un responsable 
 });
 
 let patientId;
+let firstCode;
 test('dos envíos simultáneos de la misma prealta emiten un solo código y el reintento no lo revela', async () => {
   const responses = await Promise.all([create(), create()]);
   assert.deepEqual(responses.map(r => r.status).sort(), [200, 201]);
@@ -119,6 +122,7 @@ test('dos envíos simultáneos de la misma prealta emiten un solo código y el r
   const result = await created.json();
   patientId = result.patientId;
   const code = result.code.replaceAll('-', '');
+  firstCode = code;
   assert.ok(/^[0-9A-HJKMNP-TV-Z]{26}$/.test(code));
   const repeated = { patientId, alreadyCreated: true };
   assert.deepEqual(await responses.find(r => r.status === 200).json(), repeated);
@@ -193,4 +197,120 @@ test('activations es privada para todos los clientes', async () => {
     await assert.rejects(updateDoc(existing, { state: 'COMPLETED' }), denied);
     await assert.rejects(deleteDoc(existing), denied);
   }
+});
+
+async function pendingPatients() {
+  const response = await post('listPendingPatients', {});
+  assert.equal(response.status, 200);
+  const { patients } = await response.json();
+  for (const row of patients) {
+    assert.deepEqual(Object.keys(row).sort(), ['expiresAt', 'name', 'patientId', 'status', 'surname', 'version']);
+  }
+  return patients;
+}
+
+function regenerate(version, requestId = randomUUID(), id = patientId) {
+  return post('regenerateCode', { patientId: id, version, requestId });
+}
+
+test('el listado distingue los estados y excluye fichas ajenas, activas o sin prealta válida', async () => {
+  assert.equal((await post('listPendingPatients', {}, null)).status, 401);
+  assert.equal((await post('regenerateCode', {}, null)).status, 401);
+  await environment.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    const original = (await getDocFromServer(doc(db, 'activations', 'patient_' + patientId))).data();
+    for (const [id, state] of [
+      ['expired', 'ISSUED'], ['link', 'LINKING'], ['verify', 'AWAITING_EMAIL'],
+      ['foreign', 'ISSUED'], ['active', 'ISSUED'], ['bound', 'ISSUED'],
+      ['partial', 'ISSUED'], ['done', 'COMPLETED'], ['unknown', 'OTHER'], ['old', null],
+    ]) {
+      await setDoc(doc(db, 'patients', id), {
+        nephrologistId: id === 'foreign' ? 'other' : session.localId, name: 'Persona', surname: 'Ficticia',
+        accountActivated: id === 'active', uid: id === 'bound' ? 'linked' : null,
+      });
+      if (!state) continue;
+      const record = { ...original, patientId: id, state };
+      if (id === 'expired') record.expiresAt = Timestamp.fromMillis(Date.now() - 1);
+      if (id === 'partial') record.consumedAt = Timestamp.now();
+      if (state !== 'ISSUED') delete record.codeMac;
+      await setDoc(doc(db, 'activations', 'patient_' + id), record);
+    }
+  });
+  const rows = await pendingPatients();
+  assert.equal(rows.length, 6);
+  const status = id => rows.find(row => row.patientId === id)?.status;
+  assert.equal(status(patientId), 'VALID');
+  assert.equal(status('expired'), 'EXPIRED');
+  assert.equal(status('link'), 'LINKING');
+  assert.equal(status('verify'), 'AWAITING_EMAIL');
+  assert.equal(rows.find(row => row.patientId === 'verify').expiresAt, null);
+  assert.equal((await regenerate(1, randomUUID(), 'foreign')).status, 403);
+  for (const id of ['active', 'bound', 'link', 'verify', 'partial', 'done', 'unknown', 'old']) {
+    assert.equal((await regenerate(1, randomUUID(), id)).status, 409, id);
+  }
+  assert.equal((await regenerate(0)).status, 400);
+  assert.equal((await regenerate(1, randomUUID(), 'a/b/c')).status, 400);
+});
+
+test('una carrera regenera una sola vez, invalida el código anterior y protege el nuevo', async () => {
+  const requestId = randomUUID();
+  const pair = await Promise.all([regenerate(1, requestId), regenerate(1, requestId)]);
+  assert.deepEqual(pair.map(r => r.status).sort(), [200, 201]);
+  const success = pair.find(r => r.status === 201);
+  assert.equal(success.headers.get('cache-control'), 'no-store');
+  const result = await success.json();
+  assert.deepEqual(Object.keys(result).sort(), ['code', 'expiresAt', 'patientId', 'version']);
+  assert.equal(result.version, 2);
+  const code = result.code.replaceAll('-', '');
+  assert.ok(code !== firstCode);
+  const repeat = { patientId, version: 2, alreadyRegenerated: true };
+  assert.deepEqual(await pair.find(r => r.status === 200).json(), repeat);
+  assert.deepEqual(await (await regenerate(1, requestId)).json(), repeat);
+  assert.equal((await regenerate(2, requestId)).status, 409);
+  assert.equal((await regenerate(1)).status, 409);
+  await environment.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    const records = await getDocsFromServer(collection(db, 'activations'));
+    const record = records.docs.find(row => row.id === 'patient_' + patientId).data();
+    assert.equal(record.version, 2);
+    assert.equal(record.expiresAt.toMillis() - record.issuedAt.toMillis(), 48 * 3600000);
+    assert.equal(record.expiresAt.toMillis(), Date.parse(result.expiresAt));
+    const keys = parseEnv(readFileSync('functions/.env.local', 'utf8'));
+    const verifier = (version, value) => createHmac('sha256', Buffer.from(keys.CODE_KEY, 'hex'))
+      .update(JSON.stringify([patientId, version, value])).digest('hex');
+    assert.ok(record.codeMac === verifier(2, code));
+    assert.ok(record.codeMac !== verifier(1, firstCode) && record.codeMac !== verifier(2, firstCode));
+    const saved = JSON.stringify(records.docs.map(row => row.data()));
+    assert.ok(!saved.includes(code) && !saved.includes(result.code));
+  });
+  const race = await Promise.all([regenerate(2), regenerate(2)]);
+  assert.deepEqual(race.map(r => r.status).sort(), [201, 409]);
+  assert.equal((await regenerate(1, requestId)).status, 409);
+});
+
+test('limita por ficha, admite códigos caducados y revoca el acceso tras reasignar', async () => {
+  const requestId = randomUUID();
+  assert.equal((await regenerate(3, requestId)).status, 201);
+  assert.equal((await regenerate(4)).status, 429);
+  assert.equal((await regenerate(3, requestId)).status, 200);
+  assert.equal((await regenerate(1, randomUUID(), 'expired')).status, 201);
+  const rows = await pendingPatients();
+  assert.equal(rows.find(row => row.patientId === 'expired').status, 'VALID');
+  assert.equal(rows.find(row => row.patientId === patientId).version, 4);
+  await environment.withSecurityRulesDisabled(async context => {
+    await updateDoc(doc(context.firestore(), 'activations', 'patient_' + patientId), {
+      regeneratedAt: [Timestamp.fromMillis(Date.now() - 3600001), Timestamp.now(), Timestamp.now()],
+      failedAttempts: 2,
+    });
+  });
+  assert.equal((await regenerate(4)).status, 201);
+  await environment.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    const record = await getDocFromServer(doc(db, 'activations', 'patient_' + patientId));
+    assert.equal(record.get('failedAttempts'), 2);
+    assert.equal(record.get('regeneratedAt').length, 3);
+    await updateDoc(doc(db, 'patients', patientId), { nephrologistId: 'other' });
+  });
+  assert.equal((await regenerate(5)).status, 403);
+  assert.ok(!(await pendingPatients()).some(row => row.patientId === patientId));
 });

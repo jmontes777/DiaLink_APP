@@ -22,6 +22,9 @@ import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click as touchClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -102,6 +105,63 @@ class AndroidPersistenceTest {
             runBlocking { db.terminate().await() }
             app.delete()
         }
+    }
+
+    @Test
+    fun admissionJourney() = withLocalFirebase { _, _ ->
+        val args = InstrumentationRegistry.getArguments()
+        compose.setContent { AppTheme { AppNavigation() } }
+        waitFor("Iniciar sesión")
+        val fields = compose.onAllNodes(hasSetTextAction())
+        fields[0].performTextReplacement(checkNotNull(args.getString("doctorEmail")))
+        fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+        click("Entrar")
+        waitFor("Dar de alta a un paciente")
+        click("Dar de alta a un paciente")
+        waitFor("Revisar prealta")
+        compose.waitUntil(30_000) {
+            runCatching { compose.onNodeWithText("Revisar prealta").assertIsEnabled() }.isSuccess
+        }
+        captureDevice("01-formulario", "admission")
+        click("Revisar prealta")
+        waitFor("Corrige los campos")
+        fun fill(index: Int, value: String) {
+            compose.onAllNodes(hasSetTextAction())[index].performScrollTo().performTextReplacement(value)
+        }
+        fill(0, "Clara")
+        fill(1, "Ejemplo")
+        fill(2, "00000000T")
+        click("Fecha de nacimiento")
+        // Material 3 expone el día como fecha completa en el idioma del dispositivo.
+        val year = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).get(java.util.Calendar.YEAR)
+        compose.onAllNodes(isSelectable() and hasText(year.toString(), substring = true)).onFirst().performClick()
+        compose.onNodeWithText("Aceptar").performClick()
+        fill(3, "alta@example.invalid")
+        fill(4, "600000000")
+        compose.onNodeWithText("Enfermero asignado").performScrollTo().performTouchInput { touchClick() }
+        compose.onNodeWithText("Marta").performClick()
+        click("Revisar prealta")
+        compose.onNodeWithText("Editar").performClick()
+        click("Revisar prealta")
+        compose.onNodeWithText("Guardar prealta").performClick()
+        waitFor("Prealta guardada")
+        compose.onNodeWithText("Preparar borrador de correo").assertExists()
+        click("Finalizar")
+        waitFor("Dar de alta a un paciente")
+        click("Pacientes pendientes de activación")
+        waitFor("Código vigente")
+        captureDevice("02-pendientes", "admission")
+        click("Regenerar código")
+        compose.onNodeWithText("Cancelar").performClick()
+        click("Regenerar código")
+        compose.onNodeWithText("Confirmar regeneración").performClick()
+        waitFor("Código regenerado")
+        compose.onNodeWithText("Preparar borrador de correo").assertDoesNotExist()
+        click("Copiar código")
+        waitFor("Código copiado")
+        click("Finalizar")
+        waitFor("Dar de alta a un paciente")
+        compose.onNodeWithText("Copiar código").assertDoesNotExist()
     }
 
     @Test

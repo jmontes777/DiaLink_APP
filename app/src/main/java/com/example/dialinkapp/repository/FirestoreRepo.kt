@@ -1,5 +1,21 @@
 package com.example.dialinkapp.repository
 
+import android.content.pm.ApplicationInfo
+import com.example.dialinkapp.data.AdmissionForm
+import com.example.dialinkapp.data.AdmissionReceipt
+import com.example.dialinkapp.data.NurseOption
+import com.example.dialinkapp.data.PendingPatient
+import com.example.dialinkapp.data.admissionDate
+import com.google.firebase.FirebaseApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
 import com.example.dialinkapp.data.AssignedPatient
 import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.DailyRecordOption
@@ -26,7 +42,92 @@ import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
 import java.util.Date
 
+internal class AdmissionError(val status: Int) : Exception()
+
 internal class FirestoreRepo(private val doctorUid: String? = null) {
+
+    // Solo el APK temporal usa este proyecto, esta clave ficticia y Firestore emulado.
+    private suspend fun admissionRequest(operation: String, body: JSONObject = JSONObject()): JSONObject {
+        val app = FirebaseApp.getInstance()
+        if (!(app.options.projectId == "demo-dialink" && app.options.apiKey == "demo-dialink-only" &&
+            app.applicationContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
+            FirebaseFirestore.getInstance().firestoreSettings.host == "10.0.2.2:8080"
+        )) throw AdmissionError(0)
+        val user = checkNotNull(FirebaseAuth.getInstance().currentUser)
+        check(user.uid == doctorUid)
+        val token = checkNotNull(user.getIdToken(false).await().token)
+        check(authenticatedUid() == doctorUid)
+        val result = withContext(Dispatchers.IO) {
+            val url = URL("http://10.0.2.2:5001/demo-dialink/us-central1/$operation")
+            val connection = url.openConnection() as HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.useCaches = false
+                connection.connectTimeout = 10000
+                connection.readTimeout = 25000
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Authorization", "Bearer $token")
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(body.toString().toByteArray()) }
+                val status = connection.responseCode
+                if (status != 200 && status != 201) throw AdmissionError(status)
+                val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                if (status == 200 && operation in listOf("createPreAdmission", "regenerateCode")) {
+                    val flag = if (operation == "createPreAdmission") "alreadyCreated" else "alreadyRegenerated"
+                    check(json.getBoolean(flag))
+                    throw AdmissionError(200)
+                }
+                json
+            } finally {
+                connection.disconnect()
+            }
+        }
+        check(authenticatedUid() == doctorUid)
+        return result
+    }
+
+    suspend fun listNurses(): List<NurseOption> {
+        val nurses = admissionRequest("listNurses").getJSONArray("nurses")
+        return List(nurses.length()) {
+            val item = nurses.getJSONObject(it)
+            NurseOption(item.getString("id"), item.getString("name"))
+        }
+    }
+
+    private fun JSONObject.expiry(): String {
+        val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT)
+        format.timeZone = TimeZone.getTimeZone("UTC")
+        val time = checkNotNull(format.parse(getString("expiresAt")))
+        return admissionDate(time.time, "dd/MM/yyyy · HH:mm", "Europe/Madrid")
+    }
+
+    suspend fun listPendingPatients(): List<PendingPatient> {
+        val patients = admissionRequest("listPendingPatients").getJSONArray("patients")
+        return List(patients.length()) {
+            val item = patients.getJSONObject(it)
+            PendingPatient(item.getString("patientId"), item.getString("name") + " " + item.getString("surname"),
+                item.getString("status"), item.getInt("version"),
+                if (item.isNull("expiresAt")) null else item.expiry())
+        }
+    }
+
+    suspend fun createPreAdmission(form: AdmissionForm, requestId: String): AdmissionReceipt {
+        val body = JSONObject().put("requestId", requestId)
+            .put("name", form.name).put("surname", form.surname).put("documentNumber", form.document)
+            .put("birthDate", admissionDate(checkNotNull(form.birth), "yyyy-MM-dd"))
+            .put("email", form.email).put("phone", form.phone).put("nurseId", checkNotNull(form.nurse).id)
+        val result = admissionRequest("createPreAdmission", body)
+        return AdmissionReceipt(result.getString("code"), result.expiry(), form.email.trim().lowercase())
+    }
+
+    suspend fun regenerateCode(patient: PendingPatient, requestId: String): AdmissionReceipt {
+        val body = JSONObject().put("requestId", requestId)
+            .put("patientId", patient.id).put("version", patient.version)
+        val result = admissionRequest("regenerateCode", body)
+        return AdmissionReceipt(result.getString("code"), result.expiry(), null)
+    }
+
     suspend fun readServerProfile(uid: String): Map<String, Any>? {
         val profile = FirebaseFirestore.getInstance()
             .collection("users").document(uid)

@@ -31,6 +31,8 @@ private const val FILE = "DoctorPatientFile"
 private const val RECORDS = "DoctorRecords"
 private const val INCIDENTS = "DoctorIncidents"
 private const val DETAIL = "DoctorIncidentDetail"
+private const val ADMISSION = "PreAdmission"
+private const val PENDING = "PendingPatients"
 
 @Composable
 internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
@@ -87,7 +89,14 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
     ) { padding ->
         NavHost(nav, START, Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
             composable(START) {
-                DoctorStart(panel, model::loadPanel, { tab(PATIENTS) }, { tab(INCIDENTS) })
+                DoctorStart(panel, model::loadPanel, { tab(PATIENTS) }, { tab(INCIDENTS) },
+                    { open(ADMISSION) }, { open(PENDING) })
+            }
+            composable(ADMISSION) {
+                AdmissionScreen(uid, pending = false) { tab(START) }
+            }
+            composable(PENDING) {
+                AdmissionScreen(uid, pending = true) { tab(START) }
             }
             composable(PATIENTS) {
                 NursePatientList(panel, model::search, model::loadPanel) { id ->
@@ -126,7 +135,7 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
 @Composable
 internal fun DoctorBottomBar(route: String, onTab: (String) -> Unit) {
     val selected = when (route) {
-        FILE, RECORDS -> PATIENTS
+        FILE, RECORDS, ADMISSION, PENDING -> PATIENTS
         DETAIL -> INCIDENTS
         else -> route
     }
@@ -160,7 +169,9 @@ private fun DoctorStart(
     state: NurseState,
     onRetry: () -> Unit,
     onPatients: () -> Unit,
-    onIncidents: () -> Unit
+    onIncidents: () -> Unit,
+    onAdmission: () -> Unit,
+    onPending: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Dimensions.screenPadding),
         verticalArrangement = Arrangement.spacedBy(Dimensions.sectionSpacing)) {
@@ -187,6 +198,12 @@ private fun DoctorStart(
         }
         OutlinedButton(onClick = onIncidents, modifier = button, shape = MaterialTheme.shapes.medium) {
             Text("Incidencias de enfermería")
+        }
+        OutlinedButton(onClick = onAdmission, modifier = button, shape = MaterialTheme.shapes.medium) {
+            Text("Dar de alta a un paciente")
+        }
+        OutlinedButton(onClick = onPending, modifier = button, shape = MaterialTheme.shapes.medium) {
+            Text("Pacientes pendientes de activación")
         }
     }
 }
