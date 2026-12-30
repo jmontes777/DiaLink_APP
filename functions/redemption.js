@@ -45,11 +45,19 @@ async function allowAttempt(db, origin, documentNumber) {
   });
 }
 
-// Comprobar la misma ficha antes de crear la cuenta y al confirmar el resultado.
-async function validAssignment(transaction, db, file, reservedUid) {
+// Detectar sustituciones de identidad, equipo u operación entre el canje y la verificación.
+function linkMac(file, dniId, operation) {
+  return mac(process.env.IDENTITY_KEY, 'link', file.id, dniId, file.get('email'),
+    file.get('nephrologistId'), file.get('nurseId'),
+    operation.operationId, operation.reservedUid, operation.version);
+}
+
+// Solo un reintento de una activación completada puede encontrar el perfil ya creado.
+async function validAssignment(transaction, db, file, reservedUid, completed = false) {
   const { email, nephrologistId, nurseId, uid, accountActivated } = file.data() || {};
   const validId = id => typeof id === 'string' && id.trim() && !id.includes('/');
-  if (uid !== null || accountActivated !== false || !validEmail(email) ||
+  if (uid !== (completed ? reservedUid : null) || accountActivated !== completed || !validEmail(email) ||
+      (!completed && file.get('activatedAt') !== undefined) ||
       !validId(nephrologistId) || !validId(nurseId)) return false;
 
   const users = db.collection('users');
@@ -57,9 +65,12 @@ async function validAssignment(transaction, db, file, reservedUid) {
   const [mail, doctor, nurse, profile] = await transaction.getAll(
     db.collection('activations').doc(emailId), users.doc(nephrologistId),
     users.doc(nurseId), users.doc(reservedUid));
-  return mail.get('patientId') === file.id && !profile.exists &&
-    doctor.get('role') === 'NEPHROLOGIST' && doctor.get('active') === true &&
-    nurse.get('role') === 'NURSE' && nurse.get('active') === true;
+  if (mail.get('patientId') !== file.id ||
+      doctor.get('role') !== 'NEPHROLOGIST' || doctor.get('active') !== true ||
+      nurse.get('role') !== 'NURSE' || nurse.get('active') !== true) return false;
+  if (!completed) return !profile.exists;
+  return profile.get('active') === true && profile.get('role') === 'PATIENT' &&
+    profile.get('patientId') === file.id;
 }
 
 async function reserveOperation(db, dniRef, code) {
@@ -105,6 +116,7 @@ async function reserveOperation(db, dniRef, code) {
         Date.now() >= expiresAt.toMillis()) return null;
     transaction.update(recordRef, {
       state: 'LINKING', operationId, reservedUid,
+      linkMac: linkMac(file, dniRef.id, { operationId, reservedUid, version }),
       consumedAt: FieldValue.serverTimestamp(), codeMac: FieldValue.delete(),
     });
     return { operationId, reservedUid, version, fileRef, recordRef, email: file.get('email') };
@@ -121,6 +133,7 @@ async function confirmAccount(db, dniRef, operation, account) {
         record.get('operationId') !== operationId || record.get('reservedUid') !== reservedUid ||
         record.get('state') !== 'LINKING' || !(record.get('consumedAt') instanceof Timestamp) ||
         record.get('codeMac') !== undefined || record.get('completedAt') !== undefined ||
+        record.get('linkMac') !== linkMac(file, dniRef.id, operation) ||
         !await validAssignment(transaction, db, file, reservedUid)) return false;
 
     transaction.update(recordRef, { state: 'AWAITING_EMAIL' });
@@ -152,4 +165,4 @@ async function redeemCode(body, origin) {
   return confirmAccount(db, dniRef, operation, account);
 }
 
-module.exports = { redeemCode };
+module.exports = { redeemCode, linkMac, validAssignment };

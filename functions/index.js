@@ -4,6 +4,7 @@ const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
 const { createPreAdmission, listNurses, listPendingPatients, regenerateCode } = require('./preAdmission');
 const { redeemCode } = require('./redemption');
+const { patientActivation } = require('./activation');
 
 // Comprobar el entorno antes de abrir cualquier conexión de Admin SDK.
 function isLocalBackend() {
@@ -70,3 +71,25 @@ exports.redeemCode = onRequest(async (req, res) => {
     return res.sendStatus(503);
   }
 });
+
+async function activationRequest(req, res, complete) {
+  try {
+    if (!prepareRequest(req, res)) return;
+    const token = req.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[1];
+    if (!token) return res.sendStatus(401);
+    if (!req.is('application/json') || !req.body || typeof req.body !== 'object' ||
+        Array.isArray(req.body) || Object.keys(req.body).length || Object.keys(req.query).length) {
+      return res.sendStatus(400);
+    }
+    const result = await patientActivation(token, complete);
+    if (!result) return res.sendStatus(403);
+    return res.json(result);
+  } catch (error) {
+    const denied = ['auth/argument-error', 'auth/invalid-id-token', 'auth/id-token-expired',
+      'auth/id-token-revoked', 'auth/user-disabled', 'auth/user-not-found'];
+    return res.sendStatus(denied.includes(error.code) ? 401 : 503);
+  }
+}
+
+exports.getActivationStatus = onRequest((req, res) => activationRequest(req, res, false));
+exports.completeActivation = onRequest((req, res) => activationRequest(req, res, true));

@@ -364,6 +364,12 @@ async function signIn(email, password) {
   return result.json();
 }
 
+async function readAsPatient(token, path) {
+  const base = 'http://127.0.0.1:8080/v1/projects/demo-dialink/databases/(default)/documents/';
+  const response = await fetch(base + path, { headers: { Authorization: 'Bearer ' + token } });
+  return response.status;
+}
+
 test('solo un canje simultáneo crea la cuenta y la sesión real sigue sin permisos clínicos', async () => {
   const { id, email, file, record, body } = await newAdmission(10);
   const original = (await file.get()).data();
@@ -387,10 +393,8 @@ test('solo un canje simultáneo crea la cuenta y la sesión real sigue sin permi
   assert.equal((await adminDb.doc('users/' + patient.localId).get()).exists, false);
   assert.equal((await checkSession(patient.idToken)).status, 403);
   await adminDb.doc('dailyRecords/pending').set({ patientId: id, patientUid: patient.localId });
-  const base = 'http://127.0.0.1:8080/v1/projects/demo-dialink/databases/(default)/documents/';
   for (const path of [file.path, record.path, 'dailyRecords/pending']) {
-    const result = await fetch(base + path, { headers: { Authorization: 'Bearer ' + patient.idToken } });
-    assert.equal(result.status, 403);
+    assert.equal(await readAsPatient(patient.idToken, path), 403);
   }
   const saved = JSON.stringify((await adminDb.collection('activations').get()).docs.map(row => [row.id, row.data()]));
   for (const secret of [body.password, body.documentNumber, 'X0000010X', body.code, body.code.replaceAll(' ', '').toUpperCase()]) {
@@ -544,4 +548,156 @@ test('limita también documentos desconocidos y el volumen por origen antes de b
   await source.set({ attempts: Array(60).fill(now) });
   assert.equal(await redeemCode(body, 'local-test'), false);
   assert.equal((await redeem(body)).status, 200);
+});
+
+async function pendingAccount(number) {
+  const patient = await newAdmission(number);
+  assert.equal((await redeem(patient.body)).status, 200);
+  const login = await signIn(patient.email, patient.body.password);
+  return { ...patient, login, uid: login.localId, profile: adminDb.doc('users/' + login.localId) };
+}
+
+async function verifyEmail(patient) {
+  // El emulador genera un enlace real. Aplicar su código en memoria, sin imprimirlo ni enviar correo.
+  const link = new URL(await auth.generateEmailVerificationLink(patient.email));
+  const oobCode = link.searchParams.get('oobCode');
+  assert.ok(oobCode && link.searchParams.get('mode') === 'verifyEmail');
+  const base = 'http://127.0.0.1:9099/';
+  const result = await fetch(base + 'identitytoolkit.googleapis.com/v1/accounts:update?key=demo-dialink', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ oobCode }),
+  });
+  assert.equal(result.status, 200);
+  assert.equal((await auth.getUser(patient.uid)).emailVerified, true);
+  const refresh = await fetch(base + 'securetoken.googleapis.com/v1/token?key=demo-dialink', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ grantType: 'refresh_token', refreshToken: patient.login.refreshToken }),
+  });
+  assert.equal(refresh.status, 200);
+  const { id_token } = await refresh.json();
+  assert.ok(id_token);
+  return id_token;
+}
+
+function statusOf(token) {
+  return post('getActivationStatus', {}, token);
+}
+
+function complete(token) {
+  return post('completeActivation', {}, token);
+}
+
+async function expectStatus(response, state, emailVerified) {
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await response.json(), { state, emailVerified });
+}
+
+test('solo la cuenta propia con correo verificado y token renovado puede completar la activación', async () => {
+  const patient = await pendingAccount(30);
+  const { id, file, record, uid, profile, login } = patient;
+  await expectStatus(await statusOf(login.idToken), 'AWAITING_EMAIL', false);
+  assert.equal((await complete(login.idToken)).status, 403);
+  const token = await verifyEmail(patient);
+  assert.equal((await complete(login.idToken)).status, 403);
+  await expectStatus(await statusOf(token), 'AWAITING_EMAIL', true);
+  assert.equal((await profile.get()).exists, false);
+  const clinical = adminDb.doc('dailyRecords/activation');
+  await clinical.set({ patientId: id, patientUid: uid });
+  for (const path of [file.path, clinical.path]) assert.equal(await readAsPatient(token, path), 403);
+
+  const original = (await file.get()).data();
+  const pending = (await record.get()).data();
+  const results = await Promise.all([complete(token), complete(token)]);
+  for (const result of results) await expectStatus(result, 'COMPLETED', true);
+  const active = await file.get();
+  const closed = await record.get();
+  const created = await profile.get();
+  const activatedAt = active.get('activatedAt');
+  assert.ok(activatedAt instanceof AdminTimestamp);
+  assert.deepEqual(created.data(), { role: 'PATIENT', active: true, patientId: id });
+  assert.deepEqual(active.data(), { ...original, uid, accountActivated: true, activatedAt });
+  assert.deepEqual(closed.data(), { ...pending, state: 'COMPLETED', completedAt: activatedAt });
+  for (const path of [file.path, clinical.path]) assert.equal(await readAsPatient(token, path), 200);
+  assert.equal(await readAsPatient(token, record.path), 403);
+  assert.equal(await readAsPatient(token, 'dailyRecords/pending'), 403);
+  await expectStatus(await statusOf(token), 'COMPLETED', true);
+  await expectStatus(await complete(token), 'COMPLETED', true);
+  for (const snapshot of [active, closed, created]) {
+    assert.ok(snapshot.updateTime.isEqual((await snapshot.ref.get()).updateTime));
+  }
+  await profile.update({ active: false });
+  assert.equal((await complete(token)).status, 403);
+  assert.equal((await statusOf(token)).status, 403);
+  assert.equal((await profile.get()).get('active'), false);
+  assert.equal(await readAsPatient(token, clinical.path), 403);
+});
+
+test('rechaza sesiones inválidas, cuentas deshabilitadas y consultas ajenas sin aceptar identificadores', async () => {
+  const patient = await pendingAccount(31);
+  const token = await verifyEmail(patient);
+  for (const operation of ['getActivationStatus', 'completeActivation']) {
+    assert.equal((await post(operation, {}, null)).status, 401);
+    assert.equal((await post(operation, {}, 'invalid')).status, 401);
+    assert.equal((await post(operation, {}, session.idToken)).status, 403);
+    assert.equal((await post(operation, { uid: session.localId, patientId }, token)).status, 400);
+  }
+  await auth.updateUser(patient.uid, { disabled: true });
+  assert.equal((await statusOf(token)).status, 401);
+  assert.equal((await complete(token)).status, 401);
+  assert.equal((await patient.profile.get()).exists, false);
+});
+
+test('deniega operaciones ambiguas, identidades sustituidas y cambios de equipo tras el canje', async () => {
+  const patient = await pendingAccount(32);
+  const { id, file, record, profile, uid, email, body } = patient;
+  const token = await verifyEmail(patient);
+  const otherNurse = adminDb.doc('users/other-nurse');
+  await otherNurse.set({ role: 'NURSE', active: true });
+  const original = await record.get();
+  const cases = [
+    [adminDb.doc('activations/patient_duplicate'), { reservedUid: uid }],
+    [record, { reservedUid: 'other' }],
+    [record, { operationId: randomUUID() }],
+    [record, { state: 'LINKING' }],
+    [file, { uid: 'other' }],
+    [file, { email: 'different@example.invalid' }],
+    [privateRef('dni', body.documentNumber), { patientId: 'other' }],
+    [privateRef('email', email), { patientId: 'other' }],
+    [file, { nurseId: otherNurse.id }],
+    [adminDb.doc('users/' + session.localId), { active: false }],
+    [profile, { active: false, role: 'PATIENT', patientId: id }],
+    [adminDb.doc('patients/duplicate'), { uid }],
+    [adminDb.doc('users/duplicate'), { patientId: id }],
+  ];
+  for (const [ref, changes] of cases) {
+    const before = await ref.get();
+    await ref.set(changes, { merge: true });
+    try {
+      assert.equal((await complete(token)).status, 403, Object.keys(changes)[0]);
+      assert.equal((await statusOf(token)).status, 403);
+      assert.equal((await file.get()).get('accountActivated'), false);
+      assert.equal((await profile.get()).get('active'), ref === profile ? false : undefined);
+    } finally {
+      if (before.exists) await ref.set(before.data());
+      else await ref.delete();
+    }
+  }
+  assert.deepEqual((await record.get()).data(), original.data());
+  await expectStatus(await complete(token), 'COMPLETED', true);
+});
+
+test('un paciente activo anterior conserva el acceso sin activación ni fecha nuevas', async () => {
+  const email = 'previous@example.invalid';
+  const password = randomUUID();
+  const { uid } = await auth.createUser({ email, password });
+  const { idToken } = await signIn(email, password);
+  const file = adminDb.doc('patients/previous');
+  const profile = adminDb.doc('users/' + uid);
+  await file.set({ uid, accountActivated: true, email });
+  await profile.set({ role: 'PATIENT', active: true, patientId: file.id });
+  assert.equal((await statusOf(idToken)).status, 403);
+  assert.equal((await complete(idToken)).status, 403);
+  assert.equal(await readAsPatient(idToken, file.path), 200);
+  assert.equal((await file.get()).get('activatedAt'), undefined);
 });

@@ -172,7 +172,14 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - [T-16.1](T-16.1.md) añade `redeemCode` por POST sin sesión en `demo-dialink`. Enviar solo `documentNumber`, `code` y `password` en JSON. El correo procede de la ficha. Un 200 indica que hay que iniciar sesión para verificar el correo. Un 400 es genérico también para documentos desconocidos, bloqueos y códigos consumidos.
 - Parámetros provisionales de pruebas · Contraseña de 12 a 128 caracteres, 6 intentos por documento en 15 minutos y 60 por origen en un minuto. Desde el tercer código erróneo hay una espera progresiva de 30 segundos a 15 minutos. Las referencias privadas `attempts_` y `origin_` usan HMAC y no se reinician al regenerar.
 - Al consumir, la transacción pasa de `ISSUED` a `LINKING`, reserva `operationId` y `reservedUid`, registra `consumedAt` y elimina `codeMac`. Solo el ganador crea la cuenta en Auth fuera de la transacción. Tras confirmarla, otra transacción pasa a `AWAITING_EMAIL`. La ficha sigue con `uid = null` y `accountActivated = false`, sin crear perfil.
-- Si se pierde la respuesta, no repetir el alta a ciegas. Seguir la recuperación administrativa de T-16.1 por operación y UID. No vincular por correo ni reabrir códigos consumidos. Quedan pendientes las pantallas, la verificación del correo y `completeActivation`. Probar con `npm.cmd run test:backend`.
+- Si se pierde la respuesta, no repetir el alta a ciegas. Seguir la recuperación administrativa de T-16.1 por operación y UID. No vincular por correo ni reabrir códigos consumidos. Probar con `npm.cmd run test:backend`.
+
+### Verificación y vinculación local (T-16.2)
+
+- [T-16.2](T-16.2.md) incorpora `getActivationStatus` y `completeActivation` en `demo-dialink`. Ambas reciben POST con JSON `{}` y token de Auth. Buscan una única activación por `reservedUid` del token. Solo devuelven `state` y `emailVerified`. El cliente nunca indica qué cuenta o ficha consultar.
+- Desde el canje, `linkMac` protege la correspondencia de operación, versión, UID, ficha, reserva de documento, correo y equipo. Si cambia la asignación antes de terminar o falta la huella en un canje anterior, detener la activación y revisar administrativamente. Las fichas activas anteriores conservan su acceso habitual.
+- Exigir que Auth y el token renovado confirmen el mismo correo verificado. `completeActivation` crea el perfil activo `PATIENT`, vincula la ficha con `activatedAt` y pasa a `COMPLETED` con `completedAt` en una transacción. Solo reconocer un reintento con el vínculo íntegro. Nunca reparar ni reactivar perfiles automáticamente.
+- Para T-16.3, distinguir perfil ausente de error de lectura o perfil inactivo al iniciar o restaurar sesión. Solo una operación propia reconocida en `AWAITING_EMAIL` permite una pantalla restringida, sin rol ni panel. Tras verificar, recargar la cuenta, renovar el token y completar. Releer perfil y ficha del servidor y comprobar el vínculo recíproco antes de abrir el panel. Mantener el acceso profesional actual.
 
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
@@ -233,7 +240,7 @@ Objetivo WCAG 2.1 AA aplicado al contexto móvil y buenas prácticas Android. Co
 
 Las tareas 01, 01.1 y 01.2 corrigieron el acceso provisional, separaron `FirestoreRepo` y limitaron las rutas a la sesión autorizada. `SignUpPage.kt` sigue siendo provisional. Enfermería dispone de revisión, derivación y consulta de resoluciones, y nefrología de un panel de consulta y resolución de incidencias. El estado de la configuración remota, las colecciones y las reglas de Firebase debe verificarse con el equipo.
 
-El backend local se ha aprobado para T-15 y el canje de T-16.1. Mantener el aislamiento de Firebase remoto y definir el aprovisionamiento de profesionales antes de implementar su registro.
+El backend local incluye T-15 y la activación de T-16.1 y T-16.2. Mantener el aislamiento de Firebase remoto y definir el aprovisionamiento de profesionales antes de implementar su registro.
 
 ## 9. Requisitos mínimos obligatorios de la asignatura
 
