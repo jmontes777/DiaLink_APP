@@ -874,3 +874,131 @@ test('T14 · Dos clientes simultáneos y un reintento conservan la primera resol
   await denied(updateDoc(ref, resolution('doctor', saved.resolutionNotes)));
   assert.deepEqual((await getDocFromServer(incidentRef('nurse', data))).data(), saved);
 });
+
+// T-18.2 · Datos sintéticos para probar tipos, sin significado terapéutico.
+function prescription(versionId, previousVersionId = null) {
+  return {
+    versionId, previousVersionId, createdBy: 'doctor', effectiveAt: serverTimestamp(),
+    exchangesPerDay: 4, infusionVolumeMl: 1.5, solutionType: 'Prueba', dwellHours: 0.5,
+  };
+}
+
+function prescriptionRefs(db, id = fileId('alice')) {
+  const patient = doc(db, 'patients', id);
+  return {
+    current: doc(patient, 'prescriptions/current'),
+    versions: collection(patient, 'prescriptionVersions'),
+  };
+}
+
+function publish(db, data, id, copy = data) {
+  const { current, versions } = prescriptionRefs(db, id);
+  const batch = writeBatch(db);
+  batch.set(current, data);
+  batch.set(doc(versions, data.versionId || 'missing-id'), copy);
+  return batch.commit();
+}
+
+async function newPrescriptionFile(id) {
+  await environment.withSecurityRulesDisabled(context =>
+    setDoc(doc(context.firestore(), 'patients', id), { ...team, uid: 'alice', accountActivated: true }));
+}
+
+test('Pautas · acceso por perfil, ficha activa y asignación vigente', async () => {
+  const data = prescription('first');
+  for (const uid of ['alice', 'bob', 'nurse', 'nextDoctor', 'nextNurse', 'guest', 'noProfile']) {
+    await denied(publish(clients[uid], { ...data, createdBy: uid }));
+  }
+  await denied(publish(clients.doctor, data, fileId('disabled')));
+  await denied(publish(clients.doctor, data, fileId('bob')));
+  await publish(clients.doctor, data);
+  for (const uid of ['doctor', 'alice', 'nurse', 'bob', 'nextDoctor', 'nextNurse', 'guest', 'noProfile']) {
+    const { current, versions } = prescriptionRefs(clients[uid]);
+    if (['doctor', 'alice', 'nurse'].includes(uid)) {
+      assert.equal((await getDocFromServer(current)).data().versionId, 'first');
+    } else {
+      await denied(getDocFromServer(current));
+    }
+    await denied(getDocsFromServer(current.parent));
+    if (uid !== 'doctor') {
+      await denied(getDocFromServer(doc(versions, 'first')));
+      await denied(getDocsFromServer(versions));
+      await denied(publish(clients[uid], { ...prescription('second', 'first'), createdBy: uid }));
+    }
+  }
+  await withAssignment('nephrologistId', 'inactiveDoctor', async () => {
+    await denied(getDocFromServer(prescriptionRefs(clients.inactiveDoctor).current));
+    await denied(publish(clients.inactiveDoctor, { ...prescription('second', 'first'), createdBy: 'inactiveDoctor' }));
+  });
+  await withAssignment('nephrologistId', 'nextDoctor', async () => {
+    await denied(getDocsFromServer(prescriptionRefs(clients.doctor).versions));
+    await denied(publish(clients.doctor, prescription('second', 'first')));
+    await publish(clients.nextDoctor, { ...prescription('second', 'first'), createdBy: 'nextDoctor' });
+    assert.equal((await getDocsFromServer(prescriptionRefs(clients.nextDoctor).versions)).size, 2);
+  });
+  await withAssignment('nurseId', 'nextNurse', async () => {
+    await denied(getDocFromServer(prescriptionRefs(clients.nurse).current));
+    await getDocFromServer(prescriptionRefs(clients.nextNurse).current);
+  });
+});
+
+test('Pautas · campos obligatorios, tipos, autor y fecha', async () => {
+  const id = 'invalidPrescription';
+  await newPrescriptionFile(id);
+  const data = prescription('v1');
+  for (const key of Object.keys(data)) {
+    const partial = { ...data };
+    delete partial[key];
+    await denied(publish(clients.doctor, partial, id));
+  }
+  for (const fields of [
+    { previousVersionId: 'old' }, { createdBy: 'alice' }, { effectiveAt: start }, { extra: true },
+    { exchangesPerDay: 0 }, { exchangesPerDay: 1.5 }, { infusionVolumeMl: -1 }, { infusionVolumeMl: Infinity },
+    { dwellHours: 0 }, { dwellHours: '1' }, { solutionType: '  ' }, { solutionType: 1 },
+    { diet: null }, { physicalActivity: false }, { catheterCare: [] },
+  ]) await denied(publish(clients.doctor, { ...data, ...fields }, id));
+  await publish(clients.doctor, { ...data, diet: '', physicalActivity: 'Prueba', catheterCare: 'Prueba' }, id);
+});
+
+test('Pautas · par atómico, versiones encadenadas e historial inmutable', async () => {
+  const id = 'atomicPrescription';
+  await newPrescriptionFile(id);
+  const db = clients.doctor;
+  const { current, versions } = prescriptionRefs(db, id);
+  const first = prescription('v1');
+  const ref = doc(versions, 'v1');
+  await denied(setDoc(current, first));
+  await denied(setDoc(ref, first));
+  await denied(publish(db, first, id, { ...first, diet: 'Otra' }));
+  await publish(db, first, id);
+  const original = (await getDocFromServer(ref)).data();
+  assert.ok(original.effectiveAt instanceof Timestamp);
+  assert.deepEqual((await getDocFromServer(current)).data(), original);
+  const second = prescription('v2', 'v1');
+  await denied(setDoc(current, second));
+  await denied(setDoc(doc(versions, 'v2'), second));
+  await denied(publish(db, prescription('v2'), id));
+  await denied(publish(db, second, id, { ...second, versionId: 'v3' }));
+  await publish(db, second, id);
+  await denied(publish(db, prescription('v1', 'v2'), id));
+  await denied(updateDoc(ref, { diet: 'Cambio' }));
+  await denied(deleteDoc(ref));
+  await denied(deleteDoc(current));
+  assert.deepEqual((await getDocFromServer(ref)).data(), original);
+  assert.equal((await getDocFromServer(current)).data().previousVersionId, 'v1');
+});
+
+test('Pautas · solo una edición concurrente puede suceder a la misma versión', async () => {
+  const id = 'concurrentPrescription';
+  await newPrescriptionFile(id);
+  await publish(clients.doctor, prescription('base'), id);
+  const results = await Promise.allSettled(['a', 'b'].map(key =>
+    publish(environment.authenticatedContext('doctor').firestore(), prescription(key, 'base'), id)));
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(results.find(r => r.status === 'rejected').reason.code, 'permission-denied');
+  const { current, versions } = prescriptionRefs(clients.doctor, id);
+  const winner = (await getDocFromServer(current)).data();
+  assert.equal(winner.previousVersionId, 'base');
+  assert.equal((await getDocsFromServer(versions)).size, 2);
+  assert.deepEqual((await getDocFromServer(doc(versions, winner.versionId))).data(), winner);
+});

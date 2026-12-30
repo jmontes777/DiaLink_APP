@@ -201,6 +201,12 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - La verificación restringida es común. `confirmActivation` relee el perfil activo del servidor con el mismo UID. Solo el rol de ese perfil determina el panel. Para pacientes se mantiene la comprobación recíproca de la ficha. No exigir una invitación a usuarios activos anteriores.
 - El modo `DIALINK_ACTIVATION_ONLY` de T-16.3 incluye `activationJourney`, `registerDoctor` y `registerNurse`. Los secretos de prueba se entregan en memoria mediante un canal temporal de ADB en el AVD aislado. Usar exclusivamente datos ficticios. Revisar las capturas al 100 % y al 200 % en `.cache/professional`.
 
+### Pautas de diálisis (T-18.2)
+
+- [T-18.2](T-18.2.md) define las reglas locales de `patients/{patientId}/prescriptions/current` y `patients/{patientId}/prescriptionVersions/{versionId}`. Leer la vigente por ruta directa. Solo nefrología activa asignada consulta el historial y publica. Enfermería asignada y paciente vinculado solo consultan la vigente.
+- Guardar ambos documentos idénticos en una operación atómica. Usar un ID nuevo, `previousVersionId` nulo en el alta o igual al ID visto al editar, `createdBy` del UID autenticado y `effectiveAt` del servidor. Ante conflicto, releer antes de confirmar otra edición. Nunca modificar versiones anteriores.
+- Campos obligatorios de tratamiento · `exchangesPerDay`, `infusionVolumeMl`, `solutionType` y `dwellHours`. Textos opcionales · `catheterCare`, `diet` y `physicalActivity`. Sin topes clínicos ni vinculación automática con líquidos. Probar con `npm.cmd test` en `demo-dialink`. Integración Android pendiente.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.

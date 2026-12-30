@@ -164,6 +164,48 @@ service cloud.firestore {
                  && resource.data.uid == request.auth.uid && resource.data.accountActivated == true;
       allow get, list: if request.auth != null && assignedProfessional(resource.data);
       allow write: if false;
+
+      function assignedDoctor() {
+        let patient = get(/databases/$(database)/documents/patients/$(patientId)).data;
+        return request.auth != null && patient.accountActivated == true
+          && patient.nephrologistId == request.auth.uid && activeNephrologist(request.auth.uid);
+      }
+
+      function validPrescription(d, previous) {
+        return d.keys().hasOnly(['versionId', 'previousVersionId', 'createdBy', 'effectiveAt',
+            'exchangesPerDay', 'infusionVolumeMl', 'solutionType', 'dwellHours',
+            'catheterCare', 'diet', 'physicalActivity'])
+          && validId(d.versionId) && d.previousVersionId == previous
+          && d.createdBy == request.auth.uid && d.effectiveAt == request.time
+          && d.exchangesPerDay is int && d.exchangesPerDay > 0
+          && positiveNumber(d.infusionVolumeMl) && positiveNumber(d.dwellHours)
+          && d.solutionType is string && d.solutionType.matches('(?s).*[^\\s\\p{Z}\\p{C}].*')
+          && d.get('catheterCare', '') is string && d.get('diet', '') is string
+          && d.get('physicalActivity', '') is string;
+      }
+
+      // La copia debe ser nueva y quedar idéntica a la vigente en el mismo envío.
+      function newVersion(d) {
+        let path = /databases/$(database)/documents/patients/$(patientId)/prescriptionVersions/$(d.versionId);
+        return !exists(path) && getAfter(path).data == d;
+      }
+
+      match /prescriptions/current {
+        allow get: if request.auth != null && ((activeProfile(patientId) && activeFile(patientId))
+          || assignedProfessional(get(/databases/$(database)/documents/patients/$(patientId)).data));
+        allow create: if assignedDoctor() && validPrescription(request.resource.data, null)
+          && newVersion(request.resource.data);
+        allow update: if assignedDoctor() && validPrescription(request.resource.data, resource.data.versionId)
+          && newVersion(request.resource.data);
+      }
+
+      match /prescriptionVersions/{versionId} {
+        allow get, list: if assignedDoctor();
+        allow create: if assignedDoctor() && request.resource.data.versionId == versionId
+          && request.resource.data.effectiveAt == request.time
+          && getAfter(/databases/$(database)/documents/patients/$(patientId)/prescriptions/current).data
+            == request.resource.data;
+      }
     }
 
     // El paciente solo crea y lee. Cada documento admite una única revisión de enfermería.
