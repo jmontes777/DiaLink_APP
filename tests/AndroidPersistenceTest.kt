@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -643,6 +644,115 @@ class AndroidPersistenceTest {
         compose.onNodeWithContentDescription("Cerrar sesión").performClick()
         waitFor("Iniciar sesión")
         check(auth.currentUser == null)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun doctorJourney() = withLocalFirebase { auth, db ->
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
+                AppTheme { AppNavigation() }
+            }
+        }
+        val args = InstrumentationRegistry.getArguments()
+        fun login(key: String) {
+            waitFor("Iniciar sesión")
+            val fields = compose.onAllNodes(hasSetTextAction())
+            fields[0].performTextReplacement(checkNotNull(args.getString(key)))
+            fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+            click("Entrar")
+            waitFor("Panel de Nefrología")
+            check(auth.currentUser?.email == args.getString(key))
+        }
+        fun logout() {
+            compose.onNodeWithContentDescription("Cerrar sesión").assertIsDisplayed()
+                .assertIsEnabled().assertHeightIsAtLeast(48.dp).performClick()
+            waitFor("Iniciar sesión")
+            check(auth.currentUser == null)
+            compose.onNodeWithText("Detalle de la incidencia").assertDoesNotExist()
+        }
+        // Esperar al servidor y buscar también fuera de la zona visible de la LazyColumn.
+        fun show(label: String) {
+            compose.waitUntil(30_000) {
+                try {
+                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+                    compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+                    true
+                } catch (_: AssertionError) {
+                    false
+                }
+            }
+        }
+        fun openIncident(origin: String, reason: String) {
+            show(origin)
+            val button = hasText("Ver incidencia y registro") and hasAnySibling(hasText(origin))
+            compose.onNode(button).performScrollTo().assertIsDisplayed()
+                .assertHeightIsAtLeast(56.dp).performClick()
+            waitFor("Detalle de la incidencia")
+            show(reason)
+            show("Origen: $origin")
+        }
+        login("doctorEmail")
+        waitFor("Tienes 2 pacientes asignados.")
+        runBlocking {
+            for (path in listOf("patients/patient002", "dailyRecords/foreign",
+                "exchanges/hx-foreign", "incidents/DAILY_RECORD_foreign")) {
+                expectDenied { db.document(path).get(Source.SERVER).await() }
+            }
+        }
+        click("Consultar pacientes")
+        show("2 pacientes · Por apellidos")
+        show("Molina Pérez, Carmen")
+        show("Buscar")
+        compose.onNode(hasSetTextAction()).performTextReplacement("Externo")
+        show("No hay resultados para esta búsqueda.")
+        show("Buscar")
+        compose.onNode(hasSetTextAction()).performTextReplacement("Ficticio")
+        show("1 paciente")
+        show("Ficticio, Paciente")
+        compose.onNodeWithText("Ficticio, Paciente").performClick()
+        waitFor("Ficha del paciente")
+        click("Ver registros clínicos")
+        show("Peso: 68,5 kg")
+        compose.onNodeWithText("Peso: 68,5 kg").performClick()
+        show("Constantes · h-old")
+        show("Constantes validadas")
+        show("Revisión ficticia de las constantes")
+        show("Intercambio validado")
+        show("Volumen drenado: 101,5 ml")
+        show("Intercambio pendiente")
+        show("Volumen drenado: 102,5 ml")
+        captureDevice("01-intercambios-200", "doctor")
+
+        compose.onNodeWithText("Incidencias").assertIsDisplayed().performClick()
+        openIncident("Constantes · h-new", "Revisar medición")
+        show("Constantes · h-new")
+        show("Peso: 70,5 kg")
+        show("Constantes pendientes")
+        captureDevice("02-constantes-200", "doctor")
+        compose.onNodeWithContentDescription("Volver").performClick()
+        openIncident("Intercambio · hx-2", "Revisar segunda toma")
+        show("Toma 2")
+        show("Intercambio pendiente")
+        show("Volumen drenado: 102,5 ml")
+        captureDevice("03-toma-200", "doctor")
+        show("Constantes · h-old")
+        show("Peso: 68,5 kg")
+        show("Constantes validadas")
+        logout()
+
+        login("secondDoctorEmail")
+        waitFor("Tienes 1 paciente asignado.")
+        click("Consultar pacientes")
+        show("Externo, Paciente")
+        compose.onNodeWithText("Ficticio").assertDoesNotExist()
+        compose.onNodeWithText("Incidencias").performClick()
+        show("Derivación externa")
+        runBlocking {
+            expectDenied { db.document("patients/patient001").get(Source.SERVER).await() }
+            expectDenied { db.document("incidents/EXCHANGE_hx-2").get(Source.SERVER).await() }
+        }
+        logout()
     }
 
     @OptIn(ExperimentalTestApi::class)

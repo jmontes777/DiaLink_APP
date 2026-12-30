@@ -128,6 +128,12 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - El detalle de una incidencia de constantes exige que coincidan el origen y la medición. Para líquidos se muestra solo la toma derivada con sus constantes, comprobando la ficha, el UID del paciente y el vínculo entre ambos registros. Si no se encuentra el origen exacto se ofrece reintentar.
 - Los listados son consultas puntuales al servidor. Usar Actualizar para recoger cambios de asignación o nuevas derivaciones. Se conservan las reglas de la Tarea 12 y no se han desplegado cambios.
 
+### Verificación local de nefrología (T-13.2)
+
+- Desde PowerShell en la raíz, con el AVD `Pixel_8` disponible y los otros modos desactivados, ejecutar `$env:DIALINK_DOCTOR_ONLY = '1'` y después `npm.cmd run test:android`. Al terminar, quitar la variable con `Remove-Item Env:DIALINK_DOCTOR_ONLY`. El ejecutor inicia su propia instancia temporal y usa solo `demo-dialink`.
+- `doctorJourney` recorre el panel con letra al 200 %, busca pacientes, consulta revisiones y abre dos derivaciones ficticias. La de constantes corresponde a `h-new` y la de líquidos a `hx-2` de `h-old`. Comprueba denegaciones desde el servidor y cambia de nefrólogo. Revisar las capturas en `.cache/doctor` para detectar recortes.
+- Con el mismo modo, `node tests/android-persistence.mjs --firebase-only` dentro de `firebase emulators:exec` con Auth y Firestore permite verificar sesiones y permisos sin ADB. Esta comprobación pasó el 30/12/2026. La ejecución de la interfaz sigue pendiente porque ADB no pudo iniciar su servidor.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.

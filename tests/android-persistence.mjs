@@ -3,26 +3,34 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { writeFileSync } from 'node:fs';
-import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { collection, doc, getDocsFromServer, Timestamp, writeBatch } from 'firebase/firestore';
+import { assertFails, initializeTestEnvironment } from '@firebase/rules-unit-testing';
+import { initializeApp, deleteApp } from 'firebase/app';
+import { connectAuthEmulator, getAuth, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { collection, connectFirestoreEmulator, doc, getFirestore, getDocFromServer, getDocsFromServer,
+  query, where, Timestamp, writeBatch } from 'firebase/firestore';
 
 const projectId = 'demo-dialink';
 assert.equal(process.env.GCLOUD_PROJECT, projectId);
 assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9099');
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080');
-const apkDir = resolve(process.env.DIALINK_TEST_APKS);
-assert.ok(apkDir.startsWith(resolve('.cache', 'integration-')));
+const firebaseOnly = process.argv.includes('--firebase-only');
+const doctorOnly = process.env.DIALINK_DOCTOR_ONLY === '1';
+assert.ok(!firebaseOnly || doctorOnly);
 const adb = (...args) => {
   const result = spawnSync(process.env.DIALINK_ADB, ['-s', 'emulator-5584', ...args],
     { encoding: 'utf8', timeout: 240000 });
   assert.equal(result.status, 0, 'Fallo en ADB durante la prueba local');
   return result.stdout;
 };
-assert.match(adb('emu', 'avd', 'name'), /^Pixel_8\s/);
-assert.match(adb('install', '-r', '-t', resolve(apkDir, 'debug/app-debug.apk')), /Success/);
-assert.match(adb('install', '-r', '-t', resolve(apkDir, 'androidTest/debug/app-debug-androidTest.apk')), /Success/);
-// Android 17 requiere permiso de red local para el APK temporal.
-adb('shell', 'pm', 'grant', 'com.example.dialinkapp', 'android.permission.ACCESS_LOCAL_NETWORK');
+if (!firebaseOnly) {
+  const apkDir = resolve(process.env.DIALINK_TEST_APKS);
+  assert.ok(apkDir.startsWith(resolve('.cache', 'integration-')));
+  assert.match(adb('emu', 'avd', 'name'), /^Pixel_8\s/);
+  assert.match(adb('install', '-r', '-t', resolve(apkDir, 'debug/app-debug.apk')), /Success/);
+  assert.match(adb('install', '-r', '-t', resolve(apkDir, 'androidTest/debug/app-debug-androidTest.apk')), /Success/);
+  // Android 17 requiere permiso de red local para el APK temporal.
+  adb('shell', 'pm', 'grant', 'com.example.dialinkapp', 'android.permission.ACCESS_LOCAL_NETWORK');
+}
 
 // Cuentas desechables. No escribir la contraseña ni los tokens en el informe.
 const password = randomUUID();
@@ -48,7 +56,9 @@ const inactiveNurse = await account();
 const recordsOnly = process.env.DIALINK_RECORDS_ONLY === '1';
 // M-01: modo independiente para el historial del paciente (solo lectura).
 const historyOnly = process.env.DIALINK_HISTORY_ONLY === '1';
-assert.ok(!(recordsOnly && historyOnly), 'Elige un solo modo de integración');
+assert.ok([recordsOnly, historyOnly, doctorOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
+const secondDoctor = doctorOnly ? await account() : null;
+const doctorApp = doctorOnly ? initializeApp({ projectId, apiKey: 'demo-dialink-only' }, 'doctor-test') : null;
 const env = await initializeTestEnvironment({ projectId, firestore: { host: '127.0.0.1', port: 8080 } });
 try {
   await env.withSecurityRulesDisabled(async context => {
@@ -57,6 +67,9 @@ try {
     const now = Timestamp.now();
     batch.set(doc(db, 'users', nurse.uid), { role: 'NURSE', active: true });
     batch.set(doc(db, 'users', doctor.uid), { role: 'NEPHROLOGIST', active: true });
+    if (doctorOnly) {
+      batch.set(doc(db, 'users', secondDoctor.uid), { role: 'NEPHROLOGIST', active: true, name: 'Elena' });
+    }
     batch.set(doc(db, 'users', teamNurse.uid), { role: 'NURSE', active: true, name: 'Marta' });
     batch.set(doc(db, 'users', emptyNurse.uid), { role: 'NURSE', active: true, name: 'Sara' });
     batch.set(doc(db, 'users', inactiveNurse.uid), { role: 'NURSE', active: false });
@@ -69,7 +82,7 @@ try {
       const uid = randomUUID();
       batch.set(doc(db, 'patients', id), {
         uid, name, surname, nurseId: teamNurse.uid, accountActivated,
-        ...(recordsOnly && id === 'DL-003' ? { nephrologistId: doctor.uid } : {}),
+        ...((recordsOnly || doctorOnly) && id === 'DL-003' ? { nephrologistId: doctor.uid } : {}),
       });
       if (recordsOnly && id === 'DL-003') {
         const owner = { patientId: id, patientUid: uid };
@@ -94,10 +107,10 @@ try {
     for (const [id, user] of [['patient001', patient], ['patient002', other]]) {
       batch.set(doc(db, 'users', user.uid), { role: 'PATIENT', active: true, patientId: id });
       batch.set(doc(db, 'patients', id), {
-        ...user, name: 'Paciente', surname: 'Ficticio', phone: '000000000',
+        ...user, name: 'Paciente', surname: doctorOnly && user === other ? 'Externo' : 'Ficticio', phone: '000000000',
         birthDate: Timestamp.fromMillis(0),
         nurseId: user === patient ? nurse.uid : 'demo-other-nurse',
-        nephrologistId: user === patient ? doctor.uid : 'demo-other-doctor',
+        nephrologistId: user === patient ? doctor.uid : secondDoctor?.uid ?? 'demo-other-doctor',
         accountActivated: true, createdAt: now,
       });
     }
@@ -105,7 +118,7 @@ try {
       patientUid: other.uid, patientId: 'patient002', createdAt: now, recordedAt: now,
       weightKg: 70, systolic: 120, diastolic: 80, orificeStatus: 'GOOD', status: 'PENDING',
     });
-    if (historyOnly) {
+    if (historyOnly || doctorOnly) {
       // Datos ficticios del historial: validado, antiguo sin status y pendiente.
       const owner = { patientUid: patient.uid, patientId: 'patient001' };
       const day = days => Timestamp.fromMillis(now.toMillis() - days * 86400000);
@@ -133,6 +146,19 @@ try {
       batch.set(doc(db, 'exchanges', 'hx-foreign'), {
         ...take('foreign', 0.1, 1, 104.5, 'CLEAR'), patientUid: other.uid, patientId: 'patient002',
       });
+      if (doctorOnly) {
+        for (const [sourceType, sourceId, dailyRecordId, reason, age] of [
+          ['DAILY_RECORD', 'h-new', 'h-new', 'Revisar medición', 0.3],
+          ['EXCHANGE', 'hx-2', 'h-old', 'Revisar segunda toma', 0.2],
+          ['DAILY_RECORD', 'foreign', 'foreign', 'Derivación externa', 0],
+        ]) {
+          const external = sourceId === 'foreign';
+          batch.set(doc(db, 'incidents', sourceType + '_' + sourceId), {
+            patientId: external ? 'patient002' : 'patient001', sourceType, sourceId, dailyRecordId,
+            createdBy: external ? 'demo-other-nurse' : nurse.uid, createdAt: day(age), reason, status: 'OPEN',
+          });
+        }
+      }
     }
     await batch.commit();
   });
@@ -148,16 +174,60 @@ try {
     }
     return all;
   });
-  const before = historyOnly ? await snapshot() : null;
+  const before = historyOnly || doctorOnly ? await snapshot() : null;
+  if (doctorOnly) {
+    const auth = getAuth(doctorApp);
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    const db = getFirestore(doctorApp);
+    connectFirestoreEmulator(db, '127.0.0.1', 8080);
+    await signInWithEmailAndPassword(auth, doctor.email, password);
+    assert.equal(auth.currentUser.uid, doctor.uid);
+    const profile = await getDocFromServer(doc(db, 'users', doctor.uid));
+    assert.equal(profile.get('role'), 'NEPHROLOGIST');
+    assert.equal(profile.get('active'), true);
+    const assigned = await getDocsFromServer(query(collection(db, 'patients'),
+      where('nephrologistId', '==', doctor.uid), where('accountActivated', '==', true)));
+    assert.deepEqual(assigned.docs.map(d => d.id).sort(), ['DL-003', 'patient001']);
+    const referrals = await getDocsFromServer(query(collection(db, 'incidents'), where('patientId', '==', 'patient001')));
+    assert.deepEqual(referrals.docs.map(d => d.id).sort(), ['DAILY_RECORD_h-new', 'EXCHANGE_hx-2']);
+    for (const incident of referrals.docs) {
+      const { sourceId, sourceType, dailyRecordId } = incident.data();
+      const record = await getDocFromServer(doc(db, 'dailyRecords', dailyRecordId));
+      assert.equal(record.get('patientId'), 'patient001');
+      if (sourceType === 'EXCHANGE') {
+        const take = await getDocFromServer(doc(db, 'exchanges', sourceId));
+        assert.equal(take.get('dailyRecordId'), dailyRecordId);
+        assert.equal(take.get('patientUid'), record.get('patientUid'));
+        assert.equal(record.get('status'), 'VALIDATED');
+      } else {
+        assert.equal(record.id, sourceId);
+        assert.equal(record.get('status'), 'PENDING');
+      }
+    }
+    for (const path of ['patients/patient002', 'dailyRecords/foreign', 'exchanges/hx-foreign', 'incidents/DAILY_RECORD_foreign']) {
+      await assertFails(getDocFromServer(doc(db, path)));
+    }
+    await signOut(auth);
+    assert.equal(auth.currentUser, null);
+    await signInWithEmailAndPassword(auth, secondDoctor.email, password);
+    assert.equal(auth.currentUser.uid, secondDoctor.uid);
+    const external = await getDocFromServer(doc(db, 'incidents/DAILY_RECORD_foreign'));
+    assert.equal(external.get('patientId'), 'patient002');
+    await assertFails(getDocFromServer(doc(db, 'patients/patient001')));
+    await assertFails(getDocFromServer(doc(db, 'incidents/EXCHANGE_hx-2')));
+    await signOut(auth);
+    console.log('Auth y Firestore locales: sesiones, asignaciones, orígenes y denegaciones comprobados.');
+  }
 
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
-  const journeys = historyOnly ? ['historyJourney']
+  const journeys = firebaseOnly ? [] : doctorOnly ? ['doctorJourney'] : historyOnly ? ['historyJourney']
     : recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
   for (const journey of journeys) {
     console.log(`Ejecutando ${journey} en demo-dialink`);
     const result = adb('shell', 'am', 'instrument', '-w', '-e', 'class',
       `com.example.dialinkapp.AndroidPersistenceTest#${journey}`, '-e', 'email', patient.email,
       '-e', 'nurseEmail', nurse.email, '-e', 'doctorEmail', doctor.email, '-e', 'otherUid', other.uid,
+      ...(doctorOnly ? ['-e', 'secondDoctorEmail', secondDoctor.email] : []),
       '-e', 'teamEmail', teamNurse.email, '-e', 'emptyEmail', emptyNurse.email,
       '-e', 'inactiveEmail', inactiveNurse.email, '-e', 'otherEmail', other.email, '-e', 'password', password,
       'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
@@ -172,7 +242,10 @@ try {
     }
     assert.ok(result.includes('OK (1 test)'), 'Falló la prueba instrumentada');
   }
-  if (historyOnly) {
+  if (doctorOnly) {
+    assert.deepEqual(await snapshot(), before);
+    if (!firebaseOnly) adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/doctor', resolve('.cache'));
+  } else if (historyOnly) {
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/history', resolve('.cache'));
     // El historial es de solo lectura: los registros y las incidencias no cambian.
     assert.deepEqual(await snapshot(), before);
@@ -254,5 +327,6 @@ try {
     });
   }
 } finally {
+  if (doctorApp) await deleteApp(doctorApp);
   await env.cleanup();
 }
