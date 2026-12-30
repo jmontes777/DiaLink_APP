@@ -114,9 +114,9 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 
 - `incidents/{sourceType}_{sourceId}` es una colección interna de profesionales. Cada origen admite una incidencia. Las constantes y los intercambios tienen identificadores independientes incluso si sus documentos tienen el mismo ID.
 - Se guardan exactamente `patientId`, `sourceType` (`DAILY_RECORD` o `EXCHANGE`), `sourceId`, `dailyRecordId`, `createdBy` (UID de enfermería), `createdAt` (hora del servidor), `reason` (motivo obligatorio con contenido visible, hasta 1000 caracteres) y `status` (`OPEN`). Para constantes, `sourceId` coincide con `dailyRecordId`. Para intercambios se comprueban la toma y sus constantes, incluidos los dos identificadores del paciente.
-- La incidencia es independiente de la revisión. Puede derivarse un origen pendiente o validado. La derivación no escribe en `dailyRecords` ni en `exchanges`. El estado abierto solo indica que queda pendiente la valoración. No hay resolución, aviso automático ni atención urgente en esta fase.
+- La incidencia es independiente de la revisión. Puede derivarse un origen pendiente o validado. La derivación no escribe en `dailyRecords` ni en `exchanges`. El estado abierto solo indica que queda pendiente la valoración. No hay aviso automático ni atención urgente.
 - `FirestoreRepo.loadReferralTarget` obtiene `nephrologistId` de la ficha vigente y comprueba si ya existe la incidencia. Se muestra ese identificador sin leer perfiles de terceros. `createIncident` vuelve a comprobar la asignación en una transacción. Las reglas exigen enfermero activo asignado, ficha activada y nefrólogo asignado con perfil activo. Si cambia el destinatario, se conserva el motivo para volver a comprobarlo y confirmar.
-- El ID determinista y las reglas de solo creación impiden sobrescrituras, borrados y duplicados concurrentes. El destinatario se deduce de la ficha actual. No se guarda una copia de la asignación ni se admite elegirla desde el formulario.
+- El ID determinista y las reglas de creación para enfermería impiden sobrescrituras, borrados y duplicados concurrentes. El destinatario se deduce de la ficha actual. No se guarda una copia de la asignación ni se admite elegirla desde el formulario.
 - Para la Tarea 13, `FirestoreRepo.loadAssignedIncidents()` sirve tanto a enfermería como a nefrología. Obtiene las fichas activadas asignadas al rol actual, consulta `incidents` por `patientId` de cada ficha y ordena por fecha descendente. Las reglas verifican la asignación vigente en cada lectura. Una reasignación revoca el acceso del profesional anterior incluso si creó la incidencia. El paciente no tiene acceso a esta colección. Las reglas se han probado en local y no se han publicado.
 
 ### Panel de nefrología (Tarea 13)
@@ -124,15 +124,23 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - En `nurseJourney`, «Cerrar sesión» del inicio de nefrología está en la barra superior fija. Comprobar que está visible y habilitado y pulsarlo directamente, sin `performScrollTo()`.
 
 - `HomeDoctor` ofrece inicio, pacientes e incidencias. `DoctorViewModel` se vincula al UID de la sesión, cancela las cargas y descarta la búsqueda, los listados y el detalle al salir. El repositorio comprueba el UID y el perfil activo de nefrología en cada consulta profesional del panel.
-- La lista y la ficha reutilizan los componentes de consulta de enfermería. El historial carga las constantes de la ficha seleccionada y los intercambios al abrir una medición. Cada registro muestra su propia revisión. El nefrólogo no valida, deriva, resuelve ni modifica datos.
+- La lista y la ficha reutilizan los componentes de consulta de enfermería. El historial carga las constantes de la ficha seleccionada y los intercambios al abrir una medición. Cada registro muestra su propia revisión. El nefrólogo no valida, deriva ni modifica los registros clínicos.
 - El detalle de una incidencia de constantes exige que coincidan el origen y la medición. Para líquidos se muestra solo la toma derivada con sus constantes, comprobando la ficha, el UID del paciente y el vínculo entre ambos registros. Si no se encuentra el origen exacto se ofrece reintentar.
-- Los listados son consultas puntuales al servidor. Usar Actualizar para recoger cambios de asignación o nuevas derivaciones. Se conservan las reglas de la Tarea 12 y no se han desplegado cambios.
+- Los listados son consultas puntuales al servidor. Usar Actualizar para recoger cambios de asignación, nuevas derivaciones y resoluciones.
 
 ### Verificación local de nefrología (T-13.2)
 
 - Desde PowerShell en la raíz, con el AVD `Pixel_8` disponible y los otros modos desactivados, ejecutar `$env:DIALINK_DOCTOR_ONLY = '1'` y después `npm.cmd run test:android`. Al terminar, quitar la variable con `Remove-Item Env:DIALINK_DOCTOR_ONLY`. El ejecutor inicia su propia instancia temporal y usa solo `demo-dialink`.
 - `doctorJourney` recorre el panel con letra al 200 %, busca pacientes, consulta revisiones y abre dos derivaciones ficticias. La de constantes corresponde a `h-new` y la de líquidos a `hx-2` de `h-old`. Comprueba denegaciones desde el servidor y cambia de nefrólogo. Revisar las capturas en `.cache/doctor` para detectar recortes.
-- Con el mismo modo, `node tests/android-persistence.mjs --firebase-only` dentro de `firebase emulators:exec` con Auth y Firestore permite verificar sesiones y permisos sin ADB. Esta comprobación pasó el 30/12/2026. La ejecución de la interfaz sigue pendiente porque ADB no pudo iniciar su servidor.
+- Con el mismo modo, `node tests/android-persistence.mjs --firebase-only` dentro de `firebase emulators:exec` con Auth y Firestore permite verificar sesiones y permisos sin ADB. El equipo verificó los recorridos de los tres perfiles al cerrar T-13.2.
+
+### Resolución de incidencias (T-14)
+
+- Solo el nefrólogo activo asignado a la ficha activada puede pasar de `OPEN` a `RESOLVED` una vez. Se añaden exclusivamente `resolvedBy` (UID autenticado), `resolvedAt` (hora del servidor) y `resolutionNotes` (observación obligatoria con contenido visible, máximo 1000 caracteres). Las incidencias abiertas anteriores son compatibles. No corregir automáticamente estados desconocidos ni resoluciones parciales.
+- El nefrólogo filtra por Todas, Abiertas o Resueltas. Tras consultar el origen, escribe la observación, pulsa Continuar y confirma. Si falla la operación se conserva el texto en el ViewModel y se puede reintentar o volver a editar. `FirestoreRepo.resolveIncident` lee la ficha y la incidencia en una transacción y relee la resolución del servidor. Si ya existía, se muestra la anterior sin sustituirla ni atribuirse el guardado.
+- La resolución no modifica datos clínicos ni revisiones. Enfermería consulta estado, fecha y observación en Incidencias. «Registro derivado» en la revisión solo indica que ya se envió. El paciente sigue sin acceso. Las reglas son locales y no se han publicado.
+- El listado consulta el origen por ID y paciente para mostrar la fecha de medición o el inicio y número de toma sin duplicar datos en Firestore. La barra del nefrólogo se organiza en dos filas cuando falta ancho.
+- El modo `DIALINK_DOCTOR_ONLY` de T-13.2 incluye la resolución de la segunda toma, el reintento sin conexión, la consulta posterior desde enfermería y las pruebas de Compose a 320 × 560 dp con fuente al 200 %. Compara los documentos antes y después. Solo debe cambiar la incidencia de esa toma.
 
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
@@ -191,7 +199,7 @@ Objetivo WCAG 2.1 AA aplicado al contexto móvil y buenas prácticas Android. Co
 
 ## 8. Punto de partida conocido y prioridades inmediatas
 
-Las tareas 01, 01.1 y 01.2 corrigieron el acceso provisional, separaron `FirestoreRepo` y limitaron las rutas a la sesión autorizada. `SignUpPage.kt` sigue siendo provisional. Enfermería dispone de revisión y derivación, y nefrología de un panel de consulta. El estado de la configuración remota, las colecciones y las reglas de Firebase debe verificarse con el equipo.
+Las tareas 01, 01.1 y 01.2 corrigieron el acceso provisional, separaron `FirestoreRepo` y limitaron las rutas a la sesión autorizada. `SignUpPage.kt` sigue siendo provisional. Enfermería dispone de revisión, derivación y consulta de resoluciones, y nefrología de un panel de consulta y resolución de incidencias. El estado de la configuración remota, las colecciones y las reglas de Firebase debe verificarse con el equipo.
 
 Orden propuesto: auditoría local sin cambios → confirmar modelo Firebase, proveedor de inicio de sesión y estrategia de activación segura → corregir autenticación y navegación → adaptar login/activación y paneles por rol → pruebas y documentación. Antes de implementar el flujo definitivo, acordar cómo ejecutar el backend de activación sin costes imprevistos y cómo aprovisionar las cuentas sanitarias. No construir un flujo clínico completo sobre autenticación simulada.
 

@@ -2,6 +2,7 @@ package com.example.dialinkapp.screens.nurse
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +30,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -38,6 +45,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import com.example.dialinkapp.R
 import com.example.dialinkapp.data.AssignedPatient
+import com.example.dialinkapp.data.Incident
+import com.example.dialinkapp.data.IncidentResolution
 import com.example.dialinkapp.data.MAX_INCIDENT_REASON
 import com.example.dialinkapp.data.validIncidentReason
 import com.example.dialinkapp.ui.theme.Dimensions
@@ -50,6 +59,8 @@ internal fun NurseIncidents(state: IncidentState, onReload: () -> Unit) {
 
 @Composable
 internal fun IncidentList(state: IncidentState, onReload: () -> Unit, onDetail: ((String) -> Unit)? = null) {
+    var filter by rememberSaveable { mutableStateOf("ALL") }
+    val visible = state.incidents.filter { filter == "ALL" || it.status == filter }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(Dimensions.screenPadding),
@@ -66,6 +77,16 @@ internal fun IncidentList(state: IncidentState, onReload: () -> Unit, onDetail: 
                 }
             }
         }
+        if (onDetail != null && !state.loading && !state.error) {
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)) {
+                    for ((value, label) in listOf("ALL" to "Todas", "OPEN" to "Abiertas", "RESOLVED" to "Resueltas")) {
+                        FilterChip(selected = filter == value, onClick = { filter = value },
+                            modifier = Modifier.heightIn(min = Dimensions.minTouchTarget), label = { Text(label) })
+                    }
+                }
+            }
+        }
         when {
             state.loading -> item { IncidentProgress("Cargando incidencias…") }
             state.error -> item {
@@ -74,9 +95,10 @@ internal fun IncidentList(state: IncidentState, onReload: () -> Unit, onDetail: 
                     modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)) { Text("Reintentar") }
             }
             state.incidents.isEmpty() -> item { Text("No hay incidencias de tus pacientes asignados.") }
+            visible.isEmpty() -> item { Text("No hay incidencias con este estado.") }
             else -> {
                 item { Text("Derivaciones a nefrología de tus pacientes asignados.") }
-                items(state.incidents, key = { it.id }) { incident ->
+                items(visible, key = { it.id }) { incident ->
                     Card(
                         shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -90,9 +112,9 @@ internal fun IncidentList(state: IncidentState, onReload: () -> Unit, onDetail: 
                                 style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
                             IncidentStatus(incident.status)
                             Text("Derivada el ${dateTime(incident.createdAtMillis)}", style = MaterialTheme.typography.bodyMedium)
-                            val origin = if (incident.sourceType == "DAILY_RECORD") "Constantes" else "Intercambio"
-                            Text("$origin · ${incident.sourceId}", style = MaterialTheme.typography.titleMedium)
+                            Text(incident.originLabel(), style = MaterialTheme.typography.titleMedium)
                             Text(incident.reason)
+                            if (onDetail == null) incident.resolution?.let { ResolutionDetails(it) }
                             if (onDetail != null) {
                                 Button(
                                     onClick = { onDetail(incident.id) },
@@ -108,17 +130,40 @@ internal fun IncidentList(state: IncidentState, onReload: () -> Unit, onDetail: 
 }
 
 @Composable
-internal fun IncidentStatus(status: String = "OPEN") {
-    Surface(shape = MaterialTheme.shapes.small, color = StatusColors.infoContainer,
-        contentColor = StatusColors.onInfoContainer) {
+internal fun ResolutionDetails(resolution: IncidentResolution) {
+    HorizontalDivider()
+    Text("Resolución de nefrología", style = MaterialTheme.typography.titleMedium)
+    Text("Resuelta el ${dateTime(resolution.resolvedAtMillis)}", style = MaterialTheme.typography.bodyMedium)
+    Text(resolution.resolutionNotes)
+}
+
+internal fun Incident.originLabel(): String {
+    val type = when (sourceType) {
+        "DAILY_RECORD" -> "Constantes"
+        "EXCHANGE" -> exchangeNumber?.let { "Intercambio · Toma $it" } ?: "Intercambio"
+        else -> "Origen desconocido"
+    }
+    return sourceAtMillis?.let { "$type · ${dateTime(it)}" } ?: type
+}
+
+@Composable
+internal fun IncidentStatus(status: String? = null) {
+    val resolved = status == "RESOLVED"
+    Surface(shape = MaterialTheme.shapes.small,
+        color = if (resolved) StatusColors.successContainer else StatusColors.infoContainer,
+        contentColor = if (resolved) StatusColors.onSuccessContainer else StatusColors.onInfoContainer) {
         Row(
             modifier = Modifier.padding(Dimensions.spacingSmall),
             horizontalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(painterResource(R.drawable.ic_medical_services), contentDescription = null)
-            Text(if (status == "OPEN") "Incidencia abierta" else "Estado desconocido",
-                style = MaterialTheme.typography.titleSmall)
+            Icon(painterResource(if (resolved) R.drawable.ic_check_circle else R.drawable.ic_medical_services), null)
+            Text(when (status) {
+                null -> "Registro derivado"
+                "OPEN" -> "Incidencia abierta"
+                "RESOLVED" -> "Incidencia resuelta"
+                else -> "Estado desconocido"
+            }, style = MaterialTheme.typography.titleSmall)
         }
     }
 }

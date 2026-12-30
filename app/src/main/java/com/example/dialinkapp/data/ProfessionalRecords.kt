@@ -25,6 +25,14 @@ data class IncidentSource(val record: DailyRecord, val exchange: Exchange?) {
 
 data class ReferralTarget(val nephrologistId: String?, val alreadySent: Boolean)
 
+data class IncidentResolution(
+    val resolvedBy: String,
+    val resolvedAtMillis: Long,
+    val resolutionNotes: String
+)
+
+data class ResolutionResult(val resolution: IncidentResolution, val created: Boolean)
+
 // La ficha se obtiene al consultar las asignaciones, no se copia en la incidencia.
 data class Incident(
     val id: String,
@@ -35,7 +43,11 @@ data class Incident(
     val createdBy: String,
     val createdAtMillis: Long,
     val reason: String,
-    val status: String
+    val status: String,
+    val resolution: IncidentResolution? = null,
+    // Datos de presentación del origen. No se escriben en la incidencia.
+    val sourceAtMillis: Long? = null,
+    val exchangeNumber: Long? = null
 )
 
 data class NurseReview(

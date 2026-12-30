@@ -2,11 +2,14 @@ package com.example.dialinkapp
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.example.dialinkapp.data.*
+import com.example.dialinkapp.screens.doctor.DoctorBottomBar
 import com.example.dialinkapp.screens.doctor.DoctorReport
 import com.example.dialinkapp.screens.doctor.PatientReport
 import com.example.dialinkapp.screens.nurse.IncidentList
@@ -21,12 +24,39 @@ class DoctorPanelTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun incidentShowsOnlyReadActionsWithLargeText() {
+    fun navigationLabelsFitOnSmallScreenWithLargeText() {
+        compose.setContent {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 560.dp)) then
+                    DeviceConfigurationOverride.FontScale(2f)
+            ) {
+                AppTheme { DoctorBottomBar("DoctorIncidents") {} }
+            }
+        }
+        for (label in listOf("Inicio", "Pacientes", "Incidencias")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { check(it(layouts)) }
+            val text = layouts.single()
+            // Comprobar la línea dibujada completa, incluida la última letra.
+            check(text.lineCount == 1 && !text.isLineEllipsized(0) && text.getLineEnd(0) == label.length &&
+                text.getLineLeft(0) >= 0 && text.getLineRight(0) <= text.size.width &&
+                text.getLineBottom(0) <= text.size.height) {
+                "$label, líneas ${text.lineCount}, tamaño ${text.size}, ancho ${text.getLineRight(0)}, alto ${text.getLineBottom(0)}"
+            }
+            compose.onNodeWithText(label).assertHeightIsAtLeast(48.dp)
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun onlyOpenIncidentsOfferResolutionWithLargeText() {
         val patient = AssignedPatient("a", "1", "María", "Pérez")
         val record = DailyRecord("r", "a", "1", 0, 0, 65.5, 120, 80, "GOOD", "VALIDATED",
             null, NurseReview("n", 1, "Nota de revisión"))
         val exchange = Exchange("e", "a", "1", "r", 0, 0, 1, 1, 500.0, "CLEAR")
-        val incident = Incident("EXCHANGE_e", patient, "EXCHANGE", "e", "r", "n", 2, "Consulta", "OPEN")
+        var incident by mutableStateOf(Incident("EXCHANGE_e", patient, "EXCHANGE", "e", "r", "n", 2, "Consulta", "OPEN",
+            sourceAtMillis = 0, exchangeNumber = 1))
         var detail by mutableStateOf(false)
         compose.setContent {
             DeviceConfigurationOverride(
@@ -36,7 +66,10 @@ class DoctorPanelTest {
                 AppTheme {
                     if (detail) {
                         PatientReport(DoctorReport(patient, incident, selected = record, exchanges = listOf(exchange)),
-                            {}, {})
+                            {}, {}, onResolve = {
+                                incident = incident.copy(status = "RESOLVED",
+                                    resolution = IncidentResolution("doctor", 3, "Observación ficticia"))
+                            })
                     } else {
                         IncidentList(IncidentState(listOf(incident)), {}) { detail = it == incident.id }
                     }
@@ -47,6 +80,11 @@ class DoctorPanelTest {
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
             compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
         }
+        show("Resueltas")
+        compose.onNodeWithText("Resueltas").performClick()
+        show("No hay incidencias con este estado.")
+        show("Todas")
+        compose.onNodeWithText("Todas").performClick()
         show("Ver incidencia y registro")
         compose.onNodeWithText("Ver incidencia y registro").assertHeightIsAtLeast(56.dp).performClick()
         show("Intercambio pendiente")
@@ -55,5 +93,10 @@ class DoctorPanelTest {
         show("Constantes validadas")
         show("Nota de revisión")
         compose.onNodeWithText("Derivar al nefrólogo").assertDoesNotExist()
+        show("Resolver incidencia")
+        compose.onNodeWithText("Resolver incidencia").assertHeightIsAtLeast(56.dp).performClick()
+        compose.onNodeWithText("Resolver incidencia").assertDoesNotExist()
+        show("Incidencia resuelta")
+        show("Observación ficticia")
     }
 }

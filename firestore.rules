@@ -121,6 +121,11 @@ service cloud.firestore {
           || (d.sourceType == 'EXCHANGE' && incidentExchange(d, patient.uid)));
     }
 
+    function validIncidentText(text) {
+      return text is string && text.size() <= 1000
+        && text.matches('(?s).*[^\\s\\p{Z}\\p{C}].*');
+    }
+
     function validIncident(id, d) {
       let fields = ['patientId', 'sourceType', 'sourceId', 'dailyRecordId',
                     'createdBy', 'createdAt', 'reason', 'status'];
@@ -128,10 +133,23 @@ service cloud.firestore {
         && assignedIncident(d.patientId)
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'NURSE'
         && d.createdBy == request.auth.uid && d.createdAt == request.time && d.status == 'OPEN'
-        && d.reason is string && d.reason.size() <= 1000
-        && d.reason.matches('(?s).*[^\\s\\p{Z}\\p{C}].*')
+        && validIncidentText(d.reason)
         && validId(d.sourceId) && validId(d.dailyRecordId)
         && id == d.sourceType + '_' + d.sourceId && incidentSource(d);
+    }
+
+    // La autorización se comprueba sobre la ficha original, también después de una reasignación.
+    function validResolution(id) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return assignedIncident(before.patientId) && activeNephrologist(request.auth.uid)
+        && before.status == 'OPEN' && after.status == 'RESOLVED'
+        && !before.keys().hasAny(['resolvedBy', 'resolvedAt', 'resolutionNotes'])
+        && after.diff(before).affectedKeys().hasOnly(['status', 'resolvedBy', 'resolvedAt', 'resolutionNotes'])
+        && after.resolvedBy == request.auth.uid && after.resolvedAt == request.time
+        && validIncidentText(after.resolutionNotes)
+        && validId(before.sourceId) && validId(before.dailyRecordId)
+        && id == before.sourceType + '_' + before.sourceId && incidentSource(before);
     }
 
     // Regla ya publicada: cada usuario puede consultar su propio perfil
@@ -169,7 +187,8 @@ service cloud.firestore {
     match /incidents/{incidentId} {
       allow get, list: if assignedIncident(resource.data.patientId);
       allow create: if validIncident(incidentId, request.resource.data);
-      allow update, delete: if false;
+      allow update: if validResolution(incidentId);
+      allow delete: if false;
     }
 
     // Denegar el acceso al resto de documentos

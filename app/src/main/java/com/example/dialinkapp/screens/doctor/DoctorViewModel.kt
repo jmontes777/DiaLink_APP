@@ -8,6 +8,8 @@ import com.example.dialinkapp.data.AssignedPatient
 import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.Exchange
 import com.example.dialinkapp.data.Incident
+import com.example.dialinkapp.data.ResolutionResult
+import com.example.dialinkapp.data.validIncidentReason
 import com.example.dialinkapp.repository.FirestoreRepo
 import com.example.dialinkapp.screens.nurse.IncidentState
 import com.example.dialinkapp.screens.nurse.NurseState
@@ -20,6 +22,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
+internal enum class ResolutionStep { EDITING, CONFIRMING, SAVING, ERROR, SAVED, ALREADY_RESOLVED }
+
+internal data class ResolutionDialogState(
+    val notes: String = "",
+    val step: ResolutionStep = ResolutionStep.EDITING
+)
+
 internal data class DoctorReport(
     val patient: AssignedPatient,
     val incident: Incident? = null,
@@ -27,7 +36,8 @@ internal data class DoctorReport(
     val selected: DailyRecord? = null,
     val exchanges: List<Exchange> = emptyList(),
     val loading: Boolean = false,
-    val error: Boolean = false
+    val error: Boolean = false,
+    val dialog: ResolutionDialogState? = null
 )
 
 internal class DoctorViewModel(
@@ -37,7 +47,8 @@ internal class DoctorViewModel(
     private val readPanel: suspend () -> Pair<String?, List<AssignedPatient>> = repo::loadDoctorPanel,
     private val readIncidents: suspend () -> List<Incident> = repo::loadAssignedIncidents,
     private val readRecords: suspend (AssignedPatient) -> List<DailyRecord> = repo::loadAssignedDailyRecords,
-    private val readExchanges: suspend (DailyRecord) -> List<Exchange> = repo::loadAssignedExchanges
+    private val readExchanges: suspend (DailyRecord) -> List<Exchange> = repo::loadAssignedExchanges,
+    private val saveResolution: suspend (Incident, String) -> ResolutionResult = repo::resolveIncident
 ) : ViewModel(scope) {
     private val _panel = MutableLiveData<NurseState>(NurseState.Loading)
     val panel: LiveData<NurseState> = _panel
@@ -97,6 +108,58 @@ internal class DoctorViewModel(
     fun openIncident(id: String) {
         val item = _incidents.value?.incidents?.singleOrNull { it.id == id }
         loadReport(item?.let { DoctorReport(it.patient, it) })
+    }
+
+    fun openResolution() {
+        val report = _report.value ?: return
+        if (report.loading || report.error || report.selected == null || report.dialog != null) return
+        if (report.incident?.status != "OPEN" || report.incident.resolution != null) return
+        _report.value = report.copy(dialog = ResolutionDialogState())
+    }
+
+    fun editResolution(notes: String) {
+        val report = _report.value ?: return
+        val draft = report.dialog ?: return
+        if (draft.step == ResolutionStep.EDITING) _report.value = report.copy(dialog = draft.copy(notes = notes))
+    }
+
+    fun dismissResolution() {
+        val report = _report.value ?: return
+        val draft = report.dialog ?: return
+        if (draft.step == ResolutionStep.SAVING) return
+        val edit = draft.step == ResolutionStep.CONFIRMING || draft.step == ResolutionStep.ERROR
+        _report.value = report.copy(dialog = if (edit) draft.copy(step = ResolutionStep.EDITING) else null)
+    }
+
+    fun confirmResolution() {
+        val report = _report.value ?: return
+        val incident = report.incident ?: return
+        val draft = report.dialog ?: return
+        if (incident.status != "OPEN" || !validIncidentReason(draft.notes)) return
+        if (draft.step == ResolutionStep.EDITING) {
+            _report.value = report.copy(dialog = draft.copy(step = ResolutionStep.CONFIRMING))
+            return
+        }
+        if (draft.step != ResolutionStep.CONFIRMING && draft.step != ResolutionStep.ERROR) return
+        _report.value = report.copy(dialog = draft.copy(step = ResolutionStep.SAVING))
+        reportJob = viewModelScope.launch {
+            try {
+                val result = saveResolution(incident, draft.notes)
+                ensureActive()
+                val saved = incident.copy(status = "RESOLVED", resolution = result.resolution)
+                val state = _incidents.value
+                if (state != null) {
+                    _incidents.value = state.copy(incidents = state.incidents.map { if (it.id == saved.id) saved else it })
+                }
+                val step = if (result.created) ResolutionStep.SAVED else ResolutionStep.ALREADY_RESOLVED
+                _report.value = report.copy(incident = saved, dialog = ResolutionDialogState(step = step))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ensureActive()
+                _report.value = report.copy(dialog = draft.copy(step = ResolutionStep.ERROR))
+            }
+        }
     }
 
     fun selectRecord(id: String) {

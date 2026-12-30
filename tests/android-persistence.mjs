@@ -7,7 +7,7 @@ import { assertFails, initializeTestEnvironment } from '@firebase/rules-unit-tes
 import { initializeApp, deleteApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { collection, connectFirestoreEmulator, doc, getFirestore, getDocFromServer, getDocsFromServer,
-  query, where, Timestamp, writeBatch } from 'firebase/firestore';
+  query, where, runTransaction, serverTimestamp, Timestamp, updateDoc, writeBatch } from 'firebase/firestore';
 
 const projectId = 'demo-dialink';
 assert.equal(process.env.GCLOUD_PROJECT, projectId);
@@ -163,17 +163,20 @@ try {
     await batch.commit();
   });
 
-  // Copia de los registros antes del recorrido para comprobar que el historial no escribe.
-  const snapshot = async () => env.withSecurityRulesDisabled(async context => {
-    const db = context.firestore();
+  // Detectar cualquier cambio ajeno a la resolución esperada.
+  async function snapshot() {
+    // withSecurityRulesDisabled espera al callback, pero no devuelve su resultado.
     const all = {};
-    for (const path of ['dailyRecords', 'exchanges', 'incidents']) {
-      for (const item of (await getDocsFromServer(collection(db, path))).docs) {
-        all[item.ref.path] = JSON.stringify(item.data());
+    await env.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      for (const path of ['dailyRecords', 'exchanges', 'incidents']) {
+        for (const item of (await getDocsFromServer(collection(db, path))).docs) {
+          all[item.ref.path] = item.data();
+        }
       }
-    }
+    });
     return all;
-  });
+  }
   const before = historyOnly || doctorOnly ? await snapshot() : null;
   if (doctorOnly) {
     const auth = getAuth(doctorApp);
@@ -206,6 +209,19 @@ try {
     }
     for (const path of ['patients/patient002', 'dailyRecords/foreign', 'exchanges/hx-foreign', 'incidents/DAILY_RECORD_foreign']) {
       await assertFails(getDocFromServer(doc(db, path)));
+    }
+    if (firebaseOnly) {
+      const target = doc(db, 'incidents/EXCHANGE_hx-2');
+      const resolveTake = () => runTransaction(db, async transaction => {
+        const current = await transaction.get(target);
+        if (current.get('status') === 'RESOLVED') return false;
+        assert.equal(current.get('status'), 'OPEN');
+        transaction.update(target, { status: 'RESOLVED', resolvedBy: doctor.uid, resolvedAt: serverTimestamp(),
+          resolutionNotes: 'Valoración ficticia de la toma.' });
+        return true;
+      });
+      assert.equal(await resolveTake(), true);
+      assert.equal(await resolveTake(), false);
     }
     await signOut(auth);
     assert.equal(auth.currentUser, null);
@@ -243,8 +259,28 @@ try {
     assert.ok(result.includes('OK (1 test)'), 'Falló la prueba instrumentada');
   }
   if (doctorOnly) {
-    assert.deepEqual(await snapshot(), before);
-    if (!firebaseOnly) adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/doctor', resolve('.cache'));
+    const auth = getAuth(doctorApp);
+    const db = getFirestore(doctorApp);
+    await signInWithEmailAndPassword(auth, nurse.email, password);
+    const path = 'incidents/EXCHANGE_hx-2';
+    const saved = (await getDocFromServer(doc(db, path))).data();
+    assert.ok(saved.resolvedAt instanceof Timestamp);
+    const expected = { ...before[path], status: 'RESOLVED', resolvedBy: doctor.uid, resolvedAt: saved.resolvedAt,
+      resolutionNotes: 'Valoración ficticia de la toma.' };
+    assert.deepEqual(saved, expected);
+    await assertFails(updateDoc(doc(db, 'incidents/DAILY_RECORD_h-new'), {
+      status: 'RESOLVED', resolvedBy: nurse.uid, resolvedAt: serverTimestamp(), resolutionNotes: 'Intento no autorizado',
+    }));
+    await signOut(auth);
+    assert.deepEqual(await snapshot(), { ...before, [path]: expected });
+    console.log('Resolución persistida y visible para enfermería, sin cambios clínicos ni de revisión.');
+    if (!firebaseOnly) {
+      adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/doctor', resolve('.cache'));
+      const panel = adb('shell', 'am', 'instrument', '-w', '-e', 'class', 'com.example.dialinkapp.DoctorPanelTest',
+        'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
+      console.log(panel);
+      assert.match(panel, /OK \(2 tests\)/);
+    }
   } else if (historyOnly) {
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/history', resolve('.cache'));
     // El historial es de solo lectura: los registros y las incidencias no cambian.

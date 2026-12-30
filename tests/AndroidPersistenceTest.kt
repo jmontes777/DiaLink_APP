@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
@@ -31,6 +33,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
@@ -38,6 +41,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.dialinkapp.data.IncidentSource
 import com.example.dialinkapp.navigation.AppNavigation
 import com.example.dialinkapp.repository.FirestoreRepo
+import com.example.dialinkapp.screens.nurse.dateTime
 import com.example.dialinkapp.ui.theme.AppTheme
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -493,7 +497,7 @@ class AndroidPersistenceTest {
         waitFor(success)
         shot("05-guardada")
         click("Aceptar")
-        find("Incidencia abierta")
+        find("Registro derivado")
         find("Constantes validadas")
         compose.onNodeWithContentDescription("Volver").performClick()
         find("Peso: 62,5 kg").performClick()
@@ -509,7 +513,7 @@ class AndroidPersistenceTest {
         waitFor(success)
         click("Aceptar")
         find("Intercambio pendiente")
-        find("Incidencia abierta")
+        find("Registro derivado")
         runBlocking {
             val file = repo.loadAssignedPatients().single { it.id == "DL-003" }
             val daily = repo.loadAssignedDailyRecords(file).first()
@@ -541,7 +545,7 @@ class AndroidPersistenceTest {
         compose.onNodeWithText(takeReason).assertDoesNotExist()
         runBlocking { expectDenied { db.document("incidents/DAILY_RECORD_latest").get(Source.SERVER).await() } }
         logout()
-        // El futuro panel de nefrología usará el mismo método con sus propias asignaciones.
+        // El panel de nefrología usa el mismo método con sus propias asignaciones.
         runBlocking {
             auth.signInWithEmailAndPassword(checkNotNull(args.getString("doctorEmail")),
                 checkNotNull(args.getString("password"))).await()
@@ -661,7 +665,7 @@ class AndroidPersistenceTest {
             fields[0].performTextReplacement(checkNotNull(args.getString(key)))
             fields[1].performTextReplacement(checkNotNull(args.getString("password")))
             click("Entrar")
-            waitFor("Panel de Nefrología")
+            waitFor(if (key == "nurseEmail") "Panel de Enfermería" else "Panel de Nefrología")
             check(auth.currentUser?.email == args.getString(key))
         }
         fun logout() {
@@ -715,7 +719,7 @@ class AndroidPersistenceTest {
         click("Ver registros clínicos")
         show("Peso: 68,5 kg")
         compose.onNodeWithText("Peso: 68,5 kg").performClick()
-        show("Constantes · h-old")
+        show("Constantes")
         show("Constantes validadas")
         show("Revisión ficticia de las constantes")
         show("Intercambio validado")
@@ -724,21 +728,84 @@ class AndroidPersistenceTest {
         show("Volumen drenado: 102,5 ml")
         captureDevice("01-intercambios-200", "doctor")
 
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Incidencias", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { check(it(layouts)) }
+        val label = layouts.single()
+        check(label.lineCount == 1 && !label.isLineEllipsized(0) && label.getLineEnd(0) == "Incidencias".length)
+        check(label.getLineLeft(0) >= 0 && label.getLineRight(0) <= label.size.width)
+        val doctor = FirestoreRepo(checkNotNull(auth.currentUser).uid)
+        val items = runBlocking { doctor.loadAssignedIncidents() }
+        val daily = items.single { it.sourceId == "h-new" }
+        val take = items.single { it.sourceId == "hx-2" }
+        check(take.exchangeNumber == 2L)
+        val takeLabel = "Intercambio · Toma 2 · ${dateTime(checkNotNull(take.sourceAtMillis))}"
         compose.onNodeWithText("Incidencias").assertIsDisplayed().performClick()
-        openIncident("Constantes · h-new", "Revisar medición")
-        show("Constantes · h-new")
+        show("Resueltas")
+        click("Resueltas")
+        show("No hay incidencias con este estado.")
+        show("Abiertas")
+        click("Abiertas")
+        openIncident("Constantes · ${dateTime(checkNotNull(daily.sourceAtMillis))}", "Revisar medición")
+        show("Constantes")
         show("Peso: 70,5 kg")
         show("Constantes pendientes")
         captureDevice("02-constantes-200", "doctor")
         compose.onNodeWithContentDescription("Volver").performClick()
-        openIncident("Intercambio · hx-2", "Revisar segunda toma")
+        openIncident(takeLabel, "Revisar segunda toma")
         show("Toma 2")
         show("Intercambio pendiente")
         show("Volumen drenado: 102,5 ml")
         captureDevice("03-toma-200", "doctor")
-        show("Constantes · h-old")
+        show("Constantes")
         show("Peso: 68,5 kg")
         show("Constantes validadas")
+        val notes = "Valoración ficticia de la toma."
+        show("Resolver incidencia")
+        click("Resolver incidencia")
+        waitFor("Continuar")
+        compose.onNodeWithText("Continuar").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextReplacement(notes)
+        click("Continuar")
+        waitFor("Confirmar resolución")
+        click("Volver a editar")
+        compose.onNodeWithText(notes).assertExists()
+        click("Continuar")
+        compose.onNodeWithText("Confirmar resolución").performScrollTo().assertIsDisplayed()
+        captureDevice("04-confirmar-200", "doctor")
+        runBlocking { db.disableNetwork().await() }
+        click("Confirmar resolución")
+        waitFor("Reintentar")
+        compose.onNodeWithText(notes).assertExists()
+        compose.onNodeWithText("Resolución guardada.").assertDoesNotExist()
+        runBlocking { db.enableNetwork().await() }
+        click("Reintentar")
+        waitFor("Resolución guardada.")
+        click("Aceptar")
+        show("Incidencia resuelta")
+        show(notes)
+        captureDevice("05-resuelta-200", "doctor")
+        val saved = runBlocking { doctor.resolveIncident(take, "Intento repetido") }
+        check(!saved.created && saved.resolution.resolutionNotes == notes)
+        val date = "Resuelta el ${dateTime(saved.resolution.resolvedAtMillis)}"
+        show(date)
+        compose.onNodeWithContentDescription("Volver").performClick()
+        show("Resueltas")
+        click("Resueltas")
+        openIncident(takeLabel, "Revisar segunda toma")
+        show(notes)
+        show("Constantes validadas")
+        compose.onNodeWithText("Resolver incidencia").assertDoesNotExist()
+        logout()
+
+        login("nurseEmail")
+        click("Incidencias")
+        show("Incidencia resuelta")
+        show(date)
+        show(notes)
+        compose.onNodeWithText("Resolver incidencia").assertDoesNotExist()
+        captureDevice("06-enfermeria-200", "doctor")
+        show("Incidencia abierta")
         logout()
 
         login("secondDoctorEmail")

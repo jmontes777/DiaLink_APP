@@ -5,10 +5,12 @@ import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.DailyRecordOption
 import com.example.dialinkapp.data.Exchange
 import com.example.dialinkapp.data.Incident
+import com.example.dialinkapp.data.IncidentResolution
 import com.example.dialinkapp.data.IncidentSource
 import com.example.dialinkapp.data.MAX_NURSE_NOTES
 import com.example.dialinkapp.data.NurseReview
 import com.example.dialinkapp.data.ReferralTarget
+import com.example.dialinkapp.data.ResolutionResult
 import com.example.dialinkapp.data.ReviewResult
 import com.example.dialinkapp.data.validIncidentReason
 import com.google.firebase.Timestamp
@@ -340,10 +342,44 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
     private fun incidentsFor(patientId: String) = FirebaseFirestore.getInstance().collection("incidents")
         .whereEqualTo("patientId", patientId)
 
+    private fun DocumentSnapshot.incidentStatus(): String {
+        val fields = listOf("resolvedBy", "resolvedAt", "resolutionNotes")
+        return when {
+            get("status") == "OPEN" && fields.none { contains(it) } -> "OPEN"
+            get("status") == "RESOLVED" && get("resolvedAt") is Timestamp &&
+                !(get("resolvedBy") as? String).isNullOrBlank() &&
+                validIncidentReason(get("resolutionNotes") as? String ?: "") -> "RESOLVED"
+            else -> "UNKNOWN"
+        }
+    }
+
+    private fun DocumentSnapshot.resolution(): IncidentResolution = IncidentResolution(
+        resolvedBy = checkNotNull(getString("resolvedBy")),
+        resolvedAtMillis = timeMillis("resolvedAt"),
+        resolutionNotes = checkNotNull(getString("resolutionNotes"))
+    )
+
+    // La fecha de derivación no tiene por qué coincidir con la medición o el inicio de la toma.
+    private suspend fun Incident.withSourceDetails(uid: String): Incident {
+        val db = FirebaseFirestore.getInstance()
+        val owner = Owner(patient.uid, patient.id)
+        val source = when (sourceType) {
+            "DAILY_RECORD" -> db.collection("dailyRecords").ownedBy(owner)
+            "EXCHANGE" -> db.collection("exchanges").ownedBy(owner).whereEqualTo("dailyRecordId", dailyRecordId)
+            else -> return this
+        }.whereEqualTo(FieldPath.documentId(), sourceId).serverDocuments(uid).singleOrNull() ?: return this
+        return if (sourceType == "EXCHANGE") {
+            copy(sourceAtMillis = source.timeMillis("startedAt"), exchangeNumber = source.getLong("exchangeNumber"))
+        } else {
+            copy(sourceAtMillis = source.timeMillis("recordedAt"))
+        }
+    }
+
     suspend fun loadAssignedIncidents(): List<Incident> {
         val professional = verifiedProfessional()
         return loadAssignedPatients(professional).flatMap { patient ->
             incidentsFor(patient.id).serverDocuments(professional.uid).map { document ->
+                val status = document.incidentStatus()
                 Incident(
                     id = document.id,
                     patient = patient,
@@ -353,10 +389,44 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
                     createdBy = checkNotNull(document.getString("createdBy")),
                     createdAtMillis = document.timeMillis("createdAt"),
                     reason = checkNotNull(document.getString("reason")),
-                    status = checkNotNull(document.getString("status"))
-                )
+                    status = status,
+                    resolution = if (status == "RESOLVED") document.resolution() else null
+                ).withSourceDetails(professional.uid)
             }
         }.sortedByDescending { it.createdAtMillis }
+    }
+
+    suspend fun resolveIncident(incident: Incident, notes: String): ResolutionResult {
+        require(incident.status == "OPEN" && incident.resolution == null && validIncidentReason(notes))
+        val doctor = verifiedProfessional()
+        check(doctor.uid == doctorUid && doctor.assignmentField == "nephrologistId")
+        val db = FirebaseFirestore.getInstance()
+        val target = db.collection("incidents").document(incident.id)
+        val file = db.collection("patients").document(incident.patient.id)
+        val created = db.runTransaction { transaction ->
+            val patient = transaction.get(file)
+            val current = transaction.get(target)
+            check(authenticatedUid() == doctor.uid && patient.get("nephrologistId") == doctor.uid)
+            check(patient.get("uid") == incident.patient.uid && patient.get("accountActivated") == true)
+            check(current.get("patientId") == incident.patient.id && current.get("sourceType") == incident.sourceType)
+            check(current.get("sourceId") == incident.sourceId && current.get("dailyRecordId") == incident.dailyRecordId)
+            // Un reintento puede encontrar una resolución ya confirmada. Nunca la sustituye.
+            when (current.incidentStatus()) {
+                "RESOLVED" -> return@runTransaction false
+                "OPEN" -> transaction.update(target, mapOf(
+                    "status" to "RESOLVED",
+                    "resolvedBy" to doctor.uid,
+                    "resolvedAt" to FieldValue.serverTimestamp(),
+                    "resolutionNotes" to notes.trim()
+                ))
+                else -> error("Estado de incidencia no válido")
+            }
+            true
+        }.await()
+        val saved = target.get(Source.SERVER).await()
+        check(authenticatedUid() == doctor.uid && !saved.metadata.isFromCache && !saved.metadata.hasPendingWrites())
+        check(saved.incidentStatus() == "RESOLVED")
+        return ResolutionResult(saved.resolution(), created)
     }
 
     // Como en saveOnce, el intervalo conserva el filtro de ficha incluso si el ID aún no existe.
@@ -405,7 +475,7 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
             check(authenticatedUid() == nurse.uid)
             return true
         } catch (e: FirebaseFirestoreException) {
-            // Las reglas rechazan toda actualización, incluso con el mismo contenido.
+            // Enfermería no puede sobrescribir una derivación existente.
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && incidentExists(source, nurse.uid)) {
                 return false
             }

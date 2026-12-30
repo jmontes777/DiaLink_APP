@@ -773,3 +773,104 @@ test('T13 · La incidencia y sus dos registros cambian juntos de nefrólogo', as
     for (const ref of sources('nextDoctor')) assert.ok((await getDocFromServer(ref)).exists());
   });
 });
+
+function resolution(resolvedBy = 'doctor', resolutionNotes = 'Valoración ficticia') {
+  return { status: 'RESOLVED', resolvedBy, resolvedAt: serverTimestamp(), resolutionNotes };
+}
+
+for (const type of ['DAILY_RECORD', 'EXCHANGE']) {
+  test(`T14 · ${type} · Resolver una vez y consultar desde enfermería sin cambiar revisiones`, async () => {
+    const data = await newSource(type);
+    const daily = doc(clients.nurse, 'dailyRecords', data.dailyRecordId);
+    const source = type === 'EXCHANGE' ? doc(clients.nurse, 'exchanges', data.sourceId) : daily;
+    await updateDoc(daily, review());
+    await send(data);
+    const ref = incidentRef('doctor', data);
+    const original = (await getDocFromServer(ref)).data();
+    const recordsBefore = await Promise.all([daily, source].map(getDocFromServer));
+    const change = resolution('doctor', 'á'.repeat(1000));
+    await updateDoc(ref, change);
+    const saved = (await getDocFromServer(ref)).data();
+    assert.ok(saved.resolvedAt instanceof Timestamp);
+    assert.deepEqual(saved, { ...original, ...change, resolvedAt: saved.resolvedAt });
+    const list = await getDocsFromServer(incidentList('nurse'));
+    assert.deepEqual(list.docs.find(item => item.id === ref.id).data(), saved);
+    for (const record of recordsBefore) {
+      assert.deepEqual((await getDocFromServer(record.ref)).data(), record.data());
+    }
+    await denied(getDocFromServer(incidentRef('alice', data)));
+    for (const uid of ['doctor', 'nurse', 'alice']) {
+      const target = incidentRef(uid, data);
+      await denied(updateDoc(target, { status: 'OPEN' }));
+      await denied(updateDoc(target, resolution(uid)));
+      await denied(updateDoc(target, { resolutionNotes: 'Sustitución' }));
+      await denied(setDoc(target, data));
+      await denied(deleteDoc(target));
+    }
+    assert.deepEqual((await getDocFromServer(ref)).data(), saved);
+  });
+}
+
+test('T14 · Solo el nefrólogo activo de la asignación vigente puede resolver', async () => {
+  const data = await newSource('EXCHANGE');
+  await send(data);
+  const attempt = uid => updateDoc(incidentRef(uid, data), resolution(uid));
+  for (const uid of ['guest', 'alice', 'nurse', 'nextDoctor', 'nextNurse']) await denied(attempt(uid));
+  for (const uid of ['inactiveDoctor', 'noRole', 'wrongRole', 'noProfile', 'nurse']) {
+    await withAssignment('nephrologistId', uid, () => denied(attempt(uid)));
+  }
+  await withAssignment('nephrologistId', 'nextDoctor', async () => {
+    await denied(attempt('doctor'));
+    await attempt('nextDoctor');
+  });
+  assert.equal((await getDocFromServer(incidentRef('nurse', data))).get('resolvedBy'), 'nextDoctor');
+});
+
+test('T14 · Proteger los campos originales, exigir UID, hora del servidor y texto visible', async () => {
+  const data = await newSource('DAILY_RECORD');
+  await send(data);
+  const ref = incidentRef('doctor', data);
+  for (const field of Object.keys(data).filter(key => key !== 'status')) {
+    for (const value of [deleteField(), 'otro']) {
+      await denied(updateDoc(ref, { ...resolution(), [field]: value }));
+    }
+  }
+  for (const field of Object.keys(resolution())) {
+    const partial = resolution();
+    delete partial[field];
+    await denied(updateDoc(ref, partial));
+  }
+  for (const change of [{ resolvedBy: 'nextDoctor' }, { resolvedAt: start }, { extra: 1 }, { status: 'OTHER' }]) {
+    await denied(updateDoc(ref, { ...resolution(), ...change }));
+  }
+  for (const notes of [null, 1, [], '', '  \n\t ', '\u00a0\u200b', 'a'.repeat(1001)]) {
+    await denied(updateDoc(ref, resolution('doctor', notes)));
+  }
+  assert.equal((await getDocFromServer(ref)).get('status'), 'OPEN');
+  await updateDoc(ref, resolution());
+});
+
+test('T14 · No sobrescribir una resolución parcial o un estado desconocido', async () => {
+  for (const change of [{ resolvedAt: null }, { resolutionNotes: 'Anterior' }, { resolvedBy: 'doctor' }, { status: 'OTHER' }]) {
+    const data = await newSource('DAILY_RECORD');
+    await send(data);
+    const ref = incidentRef('doctor', data);
+    await environment.withSecurityRulesDisabled(ctx => updateDoc(doc(ctx.firestore(), ref.path), change));
+    await denied(updateDoc(ref, resolution()));
+  }
+});
+
+test('T14 · Dos clientes simultáneos y un reintento conservan la primera resolución', async () => {
+  const data = await newSource('EXCHANGE');
+  await send(data);
+  const ref = incidentRef('doctor', data);
+  const other = environment.authenticatedContext('doctor').firestore();
+  const results = await Promise.allSettled([ref, doc(other, ref.path)].map((item, index) =>
+    updateDoc(item, resolution('doctor', 'Nota ' + index))));
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(results.find(r => r.status === 'rejected').reason.code, 'permission-denied');
+  const saved = (await getDocFromServer(ref)).data();
+  assert.equal(saved.resolutionNotes, 'Nota ' + results.findIndex(r => r.status === 'fulfilled'));
+  await denied(updateDoc(ref, resolution('doctor', saved.resolutionNotes)));
+  assert.deepEqual((await getDocFromServer(incidentRef('nurse', data))).data(), saved);
+});

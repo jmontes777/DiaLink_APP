@@ -13,7 +13,12 @@ import com.example.dialinkapp.screens.nurse.*
 import com.example.dialinkapp.ui.theme.Dimensions
 
 @Composable
-internal fun PatientReport(state: DoctorReport?, onSelect: (String) -> Unit, onRetry: () -> Unit) {
+internal fun PatientReport(
+    state: DoctorReport?,
+    onSelect: (String) -> Unit,
+    onRetry: () -> Unit,
+    onResolve: (() -> Unit)? = null
+) {
     val incident = state?.incident
     val record = state?.selected
     val list = rememberLazyListState()
@@ -49,9 +54,9 @@ internal fun PatientReport(state: DoctorReport?, onSelect: (String) -> Unit, onR
                     Text("Derivada el ${dateTime(incident.createdAtMillis)}")
                     Text("Motivo de la derivación", style = MaterialTheme.typography.titleMedium)
                     Text(incident.reason)
+                    incident.resolution?.let { ResolutionDetails(it) }
                     HorizontalDivider()
-                    val type = if (incident.sourceType == "EXCHANGE") "Intercambio" else "Constantes"
-                    Text("Origen: $type · ${incident.sourceId}", style = MaterialTheme.typography.titleMedium)
+                    Text("Origen: ${incident.originLabel()}", style = MaterialTheme.typography.titleMedium)
                 }
             }
         }
@@ -72,7 +77,7 @@ internal fun PatientReport(state: DoctorReport?, onSelect: (String) -> Unit, onR
         }
         item {
             Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
-                Text("Constantes · ${record.id}", Modifier.padding(Dimensions.cardPadding),
+                Text("Constantes", Modifier.padding(Dimensions.cardPadding),
                     style = MaterialTheme.typography.titleMedium)
                 RecordValues(record)
                 HorizontalDivider()
@@ -81,6 +86,14 @@ internal fun PatientReport(state: DoctorReport?, onSelect: (String) -> Unit, onR
                     Text("Observaciones del paciente", style = MaterialTheme.typography.titleMedium)
                     Text(record.notes?.takeIf { it.isNotBlank() } ?: "Sin observaciones.")
                     ReviewDetails(record.status, record.review)
+                }
+            }
+        }
+        if (incident?.status == "OPEN" && incident.resolution == null && onResolve != null) {
+            item {
+                Button(onClick = onResolve, shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)) {
+                    Text("Resolver incidencia")
                 }
             }
         }

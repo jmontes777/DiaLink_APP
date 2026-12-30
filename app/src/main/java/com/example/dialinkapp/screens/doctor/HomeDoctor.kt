@@ -11,9 +11,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -81,17 +83,7 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
                 }
             }
         },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(route == START, { tab(START) },
-                    icon = { Icon(Icons.Rounded.Home, null) }, label = { Text("Inicio") })
-                NavigationBarItem(route in listOf(PATIENTS, FILE, RECORDS), { tab(PATIENTS) },
-                    icon = { Icon(painterResource(R.drawable.ic_person), null) }, label = { Text("Pacientes") })
-                NavigationBarItem(route == INCIDENTS || route == DETAIL, { tab(INCIDENTS) },
-                    icon = { Icon(painterResource(R.drawable.ic_medical_services), null) },
-                    label = { Text("Incidencias") })
-            }
-        }
+        bottomBar = { DoctorBottomBar(route, ::tab) }
     ) { padding ->
         NavHost(nav, START, Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
             composable(START) {
@@ -120,7 +112,44 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
                 PatientReport(report?.takeIf { it.incident == null }, model::selectRecord, model::retry)
             }
             composable(DETAIL) {
-                PatientReport(report?.takeIf { it.incident != null }, model::selectRecord, model::retry)
+                val detail = report?.takeIf { it.incident != null }
+                PatientReport(detail, model::selectRecord, model::retry, model::openResolution)
+                detail?.dialog?.let {
+                    ResolutionDialog(it, checkNotNull(detail.incident), model::editResolution,
+                        model::confirmResolution, model::dismissResolution)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DoctorBottomBar(route: String, onTab: (String) -> Unit) {
+    val selected = when (route) {
+        FILE, RECORDS -> PATIENTS
+        DETAIL -> INCIDENTS
+        else -> route
+    }
+    val items = listOf(START to "Inicio", PATIENTS to "Pacientes", INCIDENTS to "Incidencias")
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth < 300.dp * LocalDensity.current.fontScale) 2 else 3
+        NavigationBar {
+            Column {
+                items.chunked(columns).forEach { group ->
+                    Row(Modifier.fillMaxWidth()) {
+                        for ((destination, label) in group) {
+                            NavigationBarItem(selected == destination, { onTab(destination) },
+                                icon = {
+                                    when (destination) {
+                                        START -> Icon(Icons.Rounded.Home, null)
+                                        PATIENTS -> Icon(painterResource(R.drawable.ic_person), null)
+                                        else -> Icon(painterResource(R.drawable.ic_medical_services), null)
+                                    }
+                                },
+                                label = { Text(label, style = MaterialTheme.typography.labelMedium) })
+                        }
+                    }
+                }
             }
         }
     }
