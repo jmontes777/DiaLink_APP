@@ -95,7 +95,7 @@ Esta estructura refleja la información comunicada por el equipo; verificarla co
 3. `LoginPage.kt` representa el acceso habitual con correo asociado y contraseña en el MVP. El DNI/NIE se reserva para la activación clínica prevista. El acceso habitual por DNI requeriría una solución adicional segura. No inventar correos ni exponer búsquedas públicas DNI→correo.
 4. Tras autenticar y verificar un perfil activo, navegar al panel correspondiente a su rol (`HomePatient`, `HomeNurse`, `HomeDoctor`; reconciliar las rutas reales existentes). No incluir selector de rol en el login ni registro libre de sanitarios. Eliminar pantallas protegidas del back stack al cerrar sesión y evitar regresar al acceso tras iniciar sesión.
 
-Modelo Firestore propuesto, pendiente de verificar/aprobar:
+Modelo Firestore aprobado para la implementación local de T-15:
 - `users/{uid}`: identidad de acceso, `role`, `active` y referencia a paciente si corresponde. El acceso requiere `active` igual al booleano `true`.
 - `patients/{patientId}`: identidad clínica, UID vinculado, identificadores del equipo asistencial y estado de activación.
 - `activations/{activationId}`: referencia al paciente, verificador protegido del código, expiración y estado de consumo. Solo accesible desde backend de confianza.
@@ -142,10 +142,16 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - El listado consulta el origen por ID y paciente para mostrar la fecha de medición o el inicio y número de toma sin duplicar datos en Firestore. La barra del nefrólogo se organiza en dos filas cuando falta ancho.
 - El modo `DIALINK_DOCTOR_ONLY` de T-13.2 incluye la resolución de la segunda toma, el reintento sin conexión, la consulta posterior desde enfermería y las pruebas de Compose a 320 × 560 dp con fuente al 200 %. Compara los documentos antes y después. Solo debe cambiar la incidencia de esa toma.
 
+### Backend local y decisiones de T-15.2
+
+- Solo Firebase Emulator Suite con Admin SDK en `demo-dialink`, manteniendo Spark. Desde PowerShell en la raíz, `npm.cmd run backend` inicia Auth, Firestore y Functions. Detener con Ctrl+C. Con los puertos libres, `npm.cmd run test:backend` inicia, prueba y detiene el entorno. Consultar [T-15.2](T-15.2.md) para instalación, secretos, contratos y recuperación.
+- La única función actual es `checkProfessionalSession`. Verifica el token y relee el perfil activo. Cada operación futura deberá comprobar su propio permiso y asignación. Nunca incluir credenciales de servicio ni claves en Git o Android. Las reglas deniegan el acceso directo a `activations`.
+- Acuerdos para próximas tareas según [T-15.1](T-15.1.md) · Mantener `birthDate` como Timestamp, DNI/NIE y correo únicos, sin conservar el documento original. Código aleatorio seguro de un uso y 48 horas, copia y borrador de correo con datos ficticios. Estados `ISSUED`, `LINKING`, `AWAITING_EMAIL` y `COMPLETED`. Verificar el correo antes del primer acceso clínico de cuentas nuevas. Conservar pacientes existentes y gestionar excepciones administrativamente sin añadir perfiles.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.
-- Activación mediante operación de servidor (p. ej. Cloud Functions y Admin SDK, si el equipo aprueba el entorno). No permitir que el cliente liste códigos/fichas pendientes ni cree perfiles autorizados. Código de alta entropía, uso único, caducidad, verificador protegido, límites de intentos y errores genéricos que eviten enumeración de usuarios. Prever consumo concurrente, reintentos y recuperación ante fallos parciales entre Auth y Firestore; no afirmar que ambas operaciones son una única transacción.
+- Activación mediante operación de servidor (Functions y Admin SDK en emuladores locales). No permitir que el cliente liste códigos/fichas pendientes ni cree perfiles autorizados. Código de alta entropía, uso único, caducidad, verificador protegido, límites de intentos y errores genéricos que eviten enumeración de usuarios. Prever consumo concurrente, reintentos y recuperación ante fallos parciales entre Auth y Firestore; no afirmar que ambas operaciones son una única transacción.
 - No almacenar contraseñas en Firestore, logs ni estado persistente; no incluir credenciales, claves privadas, tokens o datos personales reales en el repositorio o prompts. Usar exclusivamente datos ficticios en pruebas. No registrar DNI, código o datos clínicos en logs.
 - No desplegar ni cambiar reglas, proveedores, cuentas, facturación o recursos remotos Firebase sin aprobación expresa. Priorizar Firebase Emulator Suite para pruebas locales; Cloud Functions en producción puede requerir un plan con facturación. No activar servicios de pago.
 - La recuperación de contraseña y el aprovisionamiento de sanitarios deberán diseñarse explícitamente; no fingir que están implementados.
@@ -201,7 +207,7 @@ Objetivo WCAG 2.1 AA aplicado al contexto móvil y buenas prácticas Android. Co
 
 Las tareas 01, 01.1 y 01.2 corrigieron el acceso provisional, separaron `FirestoreRepo` y limitaron las rutas a la sesión autorizada. `SignUpPage.kt` sigue siendo provisional. Enfermería dispone de revisión, derivación y consulta de resoluciones, y nefrología de un panel de consulta y resolución de incidencias. El estado de la configuración remota, las colecciones y las reglas de Firebase debe verificarse con el equipo.
 
-Orden propuesto: auditoría local sin cambios → confirmar modelo Firebase, proveedor de inicio de sesión y estrategia de activación segura → corregir autenticación y navegación → adaptar login/activación y paneles por rol → pruebas y documentación. Antes de implementar el flujo definitivo, acordar cómo ejecutar el backend de activación sin costes imprevistos y cómo aprovisionar las cuentas sanitarias. No construir un flujo clínico completo sobre autenticación simulada.
+El backend local se ha aprobado para T-15. Mantener el aislamiento de Firebase remoto y definir el aprovisionamiento de profesionales antes de implementar su registro.
 
 ## 9. Requisitos mínimos obligatorios de la asignatura
 

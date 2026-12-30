@@ -23,3 +23,7 @@ node_modules/
 /firebase-export-*/
 /*-debug.log*
 /firebase-debug.*.log
+/functions/.env*
+/functions/.secret*
+/functions/*.pem
+/functions/*-firebase-adminsdk-*.json
