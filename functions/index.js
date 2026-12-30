@@ -2,6 +2,7 @@ const { onRequest } = require('firebase-functions/v2/https');
 const { initializeApp, getApps } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
+const { createPreAdmission, listNurses } = require('./preAdmission');
 
 // Comprobar el entorno antes de abrir cualquier conexión de Admin SDK.
 function isLocalBackend() {
@@ -11,7 +12,7 @@ function isLocalBackend() {
     && process.env.FIRESTORE_EMULATOR_HOST === '127.0.0.1:8080';
 }
 
-exports.checkProfessionalSession = onRequest(async (request, response) => {
+async function professionalRequest(request, response, operation) {
   response.set('Cache-Control', 'no-store');
   if (!isLocalBackend()) return response.sendStatus(503);
   if (request.method !== 'POST') return response.set('Allow', 'POST').sendStatus(405);
@@ -28,11 +29,17 @@ exports.checkProfessionalSession = onRequest(async (request, response) => {
     if (profile.get('active') !== true || !['NEPHROLOGIST', 'NURSE'].includes(role)) {
       return response.sendStatus(403);
     }
-    return response.json({ role });
+    if (!operation) return response.json({ role });
+    if (role !== 'NEPHROLOGIST') return response.sendStatus(403);
+    return await operation(uid, request.body, response);
   } catch (error) {
     // No exponer detalles del token, del perfil ni del error interno.
     const denied = ['auth/argument-error', 'auth/invalid-id-token', 'auth/id-token-expired',
       'auth/id-token-revoked', 'auth/user-disabled', 'auth/user-not-found'];
     return response.sendStatus(denied.includes(error.code) ? 401 : 503);
   }
-});
+}
+
+exports.checkProfessionalSession = onRequest((req, res) => professionalRequest(req, res));
+exports.listNurses = onRequest((req, res) => professionalRequest(req, res, listNurses));
+exports.createPreAdmission = onRequest((req, res) => professionalRequest(req, res, createPreAdmission));

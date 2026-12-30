@@ -145,8 +145,15 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 ### Backend local y decisiones de T-15.2
 
 - Solo Firebase Emulator Suite con Admin SDK en `demo-dialink`, manteniendo Spark. Desde PowerShell en la raíz, `npm.cmd run backend` inicia Auth, Firestore y Functions. Detener con Ctrl+C. Con los puertos libres, `npm.cmd run test:backend` inicia, prueba y detiene el entorno. Consultar [T-15.2](T-15.2.md) para instalación, secretos, contratos y recuperación.
-- La única función actual es `checkProfessionalSession`. Verifica el token y relee el perfil activo. Cada operación futura deberá comprobar su propio permiso y asignación. Nunca incluir credenciales de servicio ni claves en Git o Android. Las reglas deniegan el acceso directo a `activations`.
+- `checkProfessionalSession` verifica el token y relee el perfil activo. Cada operación deberá comprobar su propio permiso y asignación. Nunca incluir credenciales de servicio ni claves en Git o Android. Las reglas deniegan el acceso directo a `activations`.
 - Acuerdos para próximas tareas según [T-15.1](T-15.1.md) · Mantener `birthDate` como Timestamp, DNI/NIE y correo únicos, sin conservar el documento original. Código aleatorio seguro de un uso y 48 horas, copia y borrador de correo con datos ficticios. Estados `ISSUED`, `LINKING`, `AWAITING_EMAIL` y `COMPLETED`. Verificar el correo antes del primer acceso clínico de cuentas nuevas. Conservar pacientes existentes y gestionar excepciones administrativamente sin añadir perfiles.
+
+### Selector y prealta local (T-15.3)
+
+- [T-15.3](T-15.3.md) añade `listNurses` y `createPreAdmission` para nefrología activa. Usar `node functions/prepare-secrets.js` una sola vez si falta `functions/.env.local` en una instalación nueva. No sustituir claves con reservas existentes.
+- Enviar la fecha civil como `YYYY-MM-DD`. La ficha conserva `birthDate` como Timestamp a medianoche UTC. El responsable procede del token. La transacción comprueba ambos perfiles y crea la ficha pendiente, las dos reservas, la referencia privada de solicitud y la activación `ISSUED`.
+- Generar un `requestId` aleatorio por formulario confirmado y conservarlo para los reintentos. Solo HTTP 201 entrega el código. HTTP 200 confirma una petición previa sin revelar el código. Un conflicto devuelve 409. No registrar el cuerpo de peticiones ni respuestas.
+- La unicidad por documento en fichas históricas requiere reservas previas. Antes de mezclar datos antiguos, realizar el cotejo aprobado en T-15.1. El canje, la regeneración y el listado de pendientes siguen fuera de esta entrega.
 
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
