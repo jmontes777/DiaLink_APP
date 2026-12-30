@@ -7,6 +7,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -109,12 +112,19 @@ class AndroidPersistenceTest {
 
     @Test
     fun admissionJourney() = withLocalFirebase { _, _ ->
-        val args = InstrumentationRegistry.getArguments()
         compose.setContent { AppTheme { AppNavigation() } }
+        createAdmission(capture = true)
+        click("Finalizar")
+        waitFor("Dar de alta a un paciente")
+        checkRegeneration()
+    }
+
+    private fun createAdmission(capture: Boolean, secret: String? = null) {
+        val args = InstrumentationRegistry.getArguments()
         waitFor("Iniciar sesión")
         val fields = compose.onAllNodes(hasSetTextAction())
         fields[0].performTextReplacement(checkNotNull(args.getString("doctorEmail")))
-        fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+        fields[1].performTextReplacement(secret ?: checkNotNull(args.getString("password")))
         click("Entrar")
         waitFor("Dar de alta a un paciente")
         click("Dar de alta a un paciente")
@@ -122,7 +132,7 @@ class AndroidPersistenceTest {
         compose.waitUntil(30_000) {
             runCatching { compose.onNodeWithText("Revisar prealta").assertIsEnabled() }.isSuccess
         }
-        captureDevice("01-formulario", "admission")
+        if (capture) captureDevice("01-formulario", "admission")
         click("Revisar prealta")
         waitFor("Corrige los campos")
         fun fill(index: Int, value: String) {
@@ -146,8 +156,9 @@ class AndroidPersistenceTest {
         compose.onNodeWithText("Guardar prealta").performClick()
         waitFor("Prealta guardada")
         compose.onNodeWithText("Preparar borrador de correo").assertExists()
-        click("Finalizar")
-        waitFor("Dar de alta a un paciente")
+    }
+
+    private fun checkRegeneration() {
         click("Pacientes pendientes de activación")
         waitFor("Código vigente")
         captureDevice("02-pendientes", "admission")
@@ -162,6 +173,192 @@ class AndroidPersistenceTest {
         click("Finalizar")
         waitFor("Dar de alta a un paciente")
         compose.onNodeWithText("Copiar código").assertDoesNotExist()
+    }
+
+    @Test
+    @OptIn(ExperimentalTestApi::class)
+    fun activationJourney() = withLocalFirebase { auth, db ->
+        var scale by mutableFloatStateOf(1f)
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(scale)) {
+                AppTheme { AppNavigation() }
+            }
+        }
+        val secret = readTestSecret()
+        createAdmission(capture = false, secret = secret)
+        val code = compose.onNode(SemanticsMatcher("Código de consulta") { node ->
+            node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.singleOrNull()
+                ?.text?.replace("-", "")?.matches(Regex("[0-9A-HJKMNP-TV-Z]{26}")) == true
+        }).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        click("Finalizar")
+        waitFor("Dar de alta a un paciente")
+        compose.onNodeWithText("Cerrar sesión").performClick()
+        waitFor("Iniciar sesión")
+        compose.runOnIdle { scale = 2f }
+        click("Activar mi cuenta de paciente")
+        waitFor("Código de vinculación")
+        compose.waitForIdle()
+        captureDevice("01-formulario", "activation")
+        val submit = compose.onNode(hasClickAction() and hasText("Activar mi cuenta"))
+        submit.performScrollTo().performClick()
+        waitFor("Revisa los campos")
+        compose.onNodeWithText("Volver al inicio de sesión").performScrollTo()
+        captureDevice("02-errores", "activation")
+        val password = java.util.UUID.randomUUID().toString()
+        fun fill(index: Int, value: String) {
+            compose.onAllNodes(hasSetTextAction())[index].performScrollTo().performTextReplacement(value)
+        }
+        fill(0, "00000000T")
+        fill(1, (if (code.first() == '0') "1" else "0") + code.drop(1))
+        fill(2, password)
+        fill(3, password)
+        submit.performScrollTo().performClick()
+        waitFor("No se pudo canjear")
+        fill(1, code)
+        submit.performScrollTo().performClick()
+        waitFor("Cuenta creada")
+        compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().let { check(it.isEmpty()) }
+        captureDevice("03-creada", "activation")
+        click("Volver al inicio de sesión")
+        fun login(email: String, secret: String, panel: String) {
+            waitFor("Iniciar sesión")
+            fill(0, email)
+            fill(1, secret)
+            click("Entrar")
+            waitFor(panel)
+        }
+        val email = "alta@example.invalid"
+        login(email, password, "Verifica tu correo")
+        compose.onNodeWithText("Panel de Paciente").assertDoesNotExist()
+        captureDevice("04-verificacion", "activation")
+        val uid = checkNotNull(auth.currentUser).uid
+        runBlocking {
+            check(!db.document("users/$uid").get(Source.SERVER).await().exists())
+            expectDenied { db.document("patients/patient001").get(Source.SERVER).await() }
+            expectDenied { db.collection("dailyRecords").get(Source.SERVER).await() }
+        }
+        click("Ya he verificado mi correo")
+        waitFor("El correo sigue sin verificar")
+        click("Enviar correo de verificación")
+        waitFor("Correo enviado")
+        compose.onNodeWithText("Reenviar correo").assertIsNotEnabled()
+        compose.onNodeWithText("Cerrar sesión").performScrollTo().assertIsDisplayed()
+        captureDevice("05-enviado", "activation")
+
+        verifyMailbox(auth, email)
+        click("Ya he verificado mi correo")
+        waitFor("Panel de Paciente")
+        check(auth.currentUser?.isEmailVerified == true)
+        val args = InstrumentationRegistry.getArguments()
+        fun exitPanel() = compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+        exitPanel()
+        login(email, password, "Panel de Paciente")
+        check(auth.currentUser?.uid == uid)
+        exitPanel()
+        login(checkNotNull(args.getString("email")), secret, "Panel de Paciente")
+        exitPanel()
+        login(checkNotNull(args.getString("nurseEmail")), secret, "Panel de Enfermería")
+        exitPanel()
+        waitFor("Iniciar sesión")
+    }
+
+    private fun readTestSecret(): String {
+        val port = InstrumentationRegistry.getArguments().getString("port")!!.toInt()
+        return java.net.Socket("127.0.0.1", port).use {
+            it.soTimeout = 10000
+            checkNotNull(it.getInputStream().bufferedReader().readLine())
+        }
+    }
+
+    // Solo la instrumentación lee los mensajes del emulador.
+    private fun verifyMailbox(auth: FirebaseAuth, email: String) {
+        val mailbox = java.net.URL("http://10.0.2.2:9099/emulator/v1/projects/demo-dialink/oobCodes")
+        val messages = org.json.JSONObject(mailbox.readText()).getJSONArray("oobCodes")
+        val message = (0 until messages.length()).map { messages.getJSONObject(it) }.single {
+            it.getString("email") == email && it.getString("requestType") == "VERIFY_EMAIL"
+        }
+        runBlocking { auth.applyActionCode(message.getString("oobCode")).await() }
+    }
+
+    @Test
+    fun registerDoctor() = professionalJourney("NEPHROLOGIST", "Panel de Nefrología", 1f)
+
+    @Test
+    fun registerNurse() = professionalJourney("NURSE", "Panel de Enfermería", 2f)
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun professionalJourney(role: String, panel: String, scale: Float) = withLocalFirebase { auth, db ->
+        val code = readTestSecret()
+        val email = role.lowercase() + "@example.invalid"
+        val password = java.util.UUID.randomUUID().toString()
+        val prefix = if (scale == 1f) "100" else "200"
+        fun capturePage(name: String) = capture("$prefix-$name", "professional")
+        fun fill(index: Int, value: String) {
+            compose.onAllNodes(hasSetTextAction())[index].performScrollTo().performTextReplacement(value)
+        }
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(scale)) {
+                AppTheme { AppNavigation() }
+            }
+        }
+        waitFor("Iniciar sesión")
+        compose.onNodeWithText("Registrarme como profesional").performScrollTo()
+        capturePage("01-acceso")
+        click("Registrarme como profesional")
+        waitFor("Código hospitalario")
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Iniciar sesión").fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("Código hospitalario").assertIsDisplayed()
+        capturePage("02-formulario")
+        click("Mostrar contraseñas")
+        click("Ocultar contraseñas")
+        click("Registrarme")
+        waitFor("Revisa los campos")
+        compose.onNodeWithText("Volver al inicio de sesión").performScrollTo()
+        capturePage("03-errores")
+        fill(0, email)
+        fill(1, (if (code.first() == '0') "1" else "0") + code.drop(1))
+        fill(2, password)
+        fill(3, password)
+        click("Registrarme")
+        waitFor("No se pudo canjear")
+        fill(1, code)
+        click("Registrarme")
+        waitFor("Cuenta creada")
+        check(compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
+        capturePage("04-creada")
+        click("Volver al inicio de sesión")
+        waitFor("Iniciar sesión")
+        fill(0, email)
+        fill(1, password)
+        click("Entrar")
+        waitFor("Verifica tu correo")
+        capturePage("05-verificacion")
+        val uid = checkNotNull(auth.currentUser).uid
+        click("Ya he verificado mi correo")
+        waitFor("El correo sigue sin verificar")
+        compose.onNodeWithText(panel).assertDoesNotExist()
+        runBlocking {
+            check(!db.document("users/$uid").get(Source.SERVER).await().exists())
+            expectDenied { db.document("patients/patient001").get(Source.SERVER).await() }
+        }
+        click("Enviar correo de verificación")
+        waitFor("Correo enviado")
+        verifyMailbox(auth, email)
+        runBlocking {
+            check(!db.document("users/$uid").get(Source.SERVER).await().exists())
+            expectDenied { db.document("patients/patient001").get(Source.SERVER).await() }
+        }
+        click("Ya he verificado mi correo")
+        waitFor(panel)
+        check(auth.currentUser?.isEmailVerified == true && auth.currentUser?.uid == uid)
+        runBlocking {
+            val profile = db.document("users/$uid").get(Source.SERVER).await()
+            check(profile.get("active") == true && profile.get("role") == role)
+            check(profile.get("name") == "Alba" && profile.get("surname") == "Prueba Local")
+            check(!profile.contains("patientId"))
+        }
     }
 
     @Test
@@ -354,10 +551,10 @@ class AndroidPersistenceTest {
         }
     }
 
-    private fun capture(name: String) {
+    private fun capture(name: String, folder: String = "nurse") {
         compose.waitForIdle()
         val image = compose.onRoot().captureToImage().asAndroidBitmap()
-        File(compose.activity.getExternalFilesDir("nurse"), "$name.png").outputStream().use {
+        File(compose.activity.getExternalFilesDir(folder), "$name.png").outputStream().use {
             check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
     }

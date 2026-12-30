@@ -42,21 +42,69 @@ import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
 import java.util.Date
 
+internal enum class ActivationStatus { WAITING, VERIFIED, COMPLETED }
+
 internal class AdmissionError(val status: Int) : Exception()
 
 internal class FirestoreRepo(private val doctorUid: String? = null) {
 
     // Solo el APK temporal usa este proyecto, esta clave ficticia y Firestore emulado.
-    private suspend fun admissionRequest(operation: String, body: JSONObject = JSONObject()): JSONObject {
+    private fun requireLocalBackend() {
         val app = FirebaseApp.getInstance()
         if (!(app.options.projectId == "demo-dialink" && app.options.apiKey == "demo-dialink-only" &&
             app.applicationContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
             FirebaseFirestore.getInstance().firestoreSettings.host == "10.0.2.2:8080"
         )) throw AdmissionError(0)
+    }
+
+    suspend fun redeemCode(document: String, code: String, password: String) {
+        val body = JSONObject().put("documentNumber", document).put("code", code).put("password", password)
+        check(admissionRequest("redeemCode", body).get("next") == "SIGN_IN_TO_VERIFY_EMAIL")
+    }
+
+    suspend fun registerProfessional(email: String, code: String, password: String) {
+        val body = JSONObject().put("email", email.trim().lowercase()).put("code", code).put("password", password)
+        check(admissionRequest("registerProfessional", body).get("next") == "SIGN_IN_TO_VERIFY_EMAIL")
+    }
+
+    suspend fun activationStatus(uid: String, complete: Boolean): ActivationStatus {
+        val operation = if (complete) "completeActivation" else "getActivationStatus"
+        val response = admissionRequest(operation, expectedUid = uid)
+        val verified = response.get("emailVerified") as Boolean
+        return when (response.get("state")) {
+            "AWAITING_EMAIL" -> {
+                check(!complete)
+                if (verified) ActivationStatus.VERIFIED else ActivationStatus.WAITING
+            }
+            "COMPLETED" -> {
+                check(verified)
+                ActivationStatus.COMPLETED
+            }
+            else -> error("Estado de activación inesperado")
+        }
+    }
+
+    suspend fun sendVerification(uid: String) {
+        requireLocalBackend()
         val user = checkNotNull(FirebaseAuth.getInstance().currentUser)
-        check(user.uid == doctorUid)
-        val token = checkNotNull(user.getIdToken(false).await().token)
-        check(authenticatedUid() == doctorUid)
+        check(user.uid == uid)
+        user.sendEmailVerification().await()
+    }
+
+    private suspend fun admissionRequest(
+        operation: String, body: JSONObject = JSONObject(), expectedUid: String? = doctorUid
+    ): JSONObject {
+        requireLocalBackend()
+        val user = FirebaseAuth.getInstance().currentUser
+        val token = if (operation == "redeemCode" || operation == "registerProfessional") {
+            check(user == null)
+            null
+        } else {
+            check(user != null && user.uid == expectedUid)
+            val value = checkNotNull(user.getIdToken(false).await().token)
+            check(authenticatedUid() == expectedUid)
+            value
+        }
         val result = withContext(Dispatchers.IO) {
             val url = URL("http://10.0.2.2:5001/demo-dialink/us-central1/$operation")
             val connection = url.openConnection() as HttpURLConnection
@@ -67,13 +115,14 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
                 connection.readTimeout = 25000
                 connection.requestMethod = "POST"
                 connection.doOutput = true
-                connection.setRequestProperty("Authorization", "Bearer $token")
+                if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.outputStream.use { it.write(body.toString().toByteArray()) }
                 val status = connection.responseCode
-                if (status != 200 && status != 201) throw AdmissionError(status)
+                val creation = operation == "createPreAdmission" || operation == "regenerateCode"
+                if (status != 200 && !(creation && status == 201)) throw AdmissionError(status)
                 val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                if (status == 200 && operation in listOf("createPreAdmission", "regenerateCode")) {
+                if (status == 200 && creation) {
                     val flag = if (operation == "createPreAdmission") "alreadyCreated" else "alreadyRegenerated"
                     check(json.getBoolean(flag))
                     throw AdmissionError(200)
@@ -83,7 +132,7 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
                 connection.disconnect()
             }
         }
-        check(authenticatedUid() == doctorUid)
+        check(FirebaseAuth.getInstance().currentUser?.uid == expectedUid)
         return result
     }
 
@@ -133,10 +182,8 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
             .collection("users").document(uid)
             .get(Source.SERVER).await()
 
-        if (!profile.exists() || profile.metadata.isFromCache || profile.metadata.hasPendingWrites()) {
-            return null
-        }
-        return profile.data
+        check(!profile.metadata.isFromCache && !profile.metadata.hasPendingWrites())
+        return if (profile.exists()) checkNotNull(profile.data) else null
     }
 
     private data class Owner(val uid: String, val patientId: String)
@@ -144,6 +191,10 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
     private suspend fun verifiedOwner(): Owner {
         val uid = authenticatedUid()
         val profile = checkNotNull(readServerProfile(uid))
+        return Owner(uid, verifyPatientLink(uid, profile))
+    }
+
+    suspend fun verifyPatientLink(uid: String, profile: Map<String, Any>): String {
         check(profile["active"] == true && profile["role"] == "PATIENT")
         val id = checkNotNull(profile["patientId"] as? String)
         check(id.isNotBlank() && '/' !in id)
@@ -152,7 +203,7 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
         check(!patient.metadata.isFromCache && !patient.metadata.hasPendingWrites())
         check(patient.get("uid") == uid && patient.get("accountActivated") == true)
         check(authenticatedUid() == uid)
-        return Owner(uid, id)
+        return id
     }
 
     private fun CollectionReference.ownedBy(owner: Owner) =

@@ -40,7 +40,8 @@ import com.example.dialinkapp.ui.theme.Dimensions
 fun LoginPage(
     authState: AuthState,
     onLogin: (String, String) -> Unit,
-    onActivateAccount: () -> Unit
+    onActivateAccount: () -> Unit,
+    onRegisterProfessional: () -> Unit
 ) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -111,7 +112,10 @@ fun LoginPage(
             Text("Entrar")
         }
         TextButton(onClick = onActivateAccount, enabled = !loading) {
-            Text("Activar mi cuenta")
+            Text("Activar mi cuenta de paciente")
+        }
+        TextButton(onClick = onRegisterProfessional, enabled = !loading) {
+            Text("Registrarme como profesional")
         }
     }
 }

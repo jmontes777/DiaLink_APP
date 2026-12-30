@@ -7,7 +7,7 @@ import { after, before, test } from 'node:test';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
   collection, deleteDoc, doc, getDocFromServer, getDocsFromServer,
-  setDoc, setLogLevel, Timestamp, updateDoc,
+  serverTimestamp, setDoc, setLogLevel, Timestamp, updateDoc,
 } from 'firebase/firestore';
 
 const projectId = 'demo-dialink';
@@ -20,6 +20,7 @@ const { initializeApp, deleteApp } = fromFunctions('firebase-admin/app');
 const { getAuth } = fromFunctions('firebase-admin/auth');
 const { getFirestore, Timestamp: AdminTimestamp } = fromFunctions('firebase-admin/firestore');
 const { redeemCode } = fromFunctions('./redemption');
+const { inviteProfessional } = fromFunctions('./inviteProfessional');
 const adminApp = initializeApp({ projectId });
 const adminDb = getFirestore();
 const auth = getAuth();
@@ -342,8 +343,8 @@ function redeem(body) {
   return post('redeemCode', body, null);
 }
 
-async function deniedRedemption(body) {
-  const response = await redeem(body);
+async function deniedRedemption(body, send = redeem) {
+  const response = await send(body);
   assert.equal(response.status, 400);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await response.json(), { error: 'REDEMPTION_FAILED' });
@@ -364,7 +365,7 @@ async function signIn(email, password) {
   return result.json();
 }
 
-async function readAsPatient(token, path) {
+async function readWithToken(token, path) {
   const base = 'http://127.0.0.1:8080/v1/projects/demo-dialink/databases/(default)/documents/';
   const response = await fetch(base + path, { headers: { Authorization: 'Bearer ' + token } });
   return response.status;
@@ -394,7 +395,7 @@ test('solo un canje simultáneo crea la cuenta y la sesión real sigue sin permi
   assert.equal((await checkSession(patient.idToken)).status, 403);
   await adminDb.doc('dailyRecords/pending').set({ patientId: id, patientUid: patient.localId });
   for (const path of [file.path, record.path, 'dailyRecords/pending']) {
-    assert.equal(await readAsPatient(patient.idToken, path), 403);
+    assert.equal(await readWithToken(patient.idToken, path), 403);
   }
   const saved = JSON.stringify((await adminDb.collection('activations').get()).docs.map(row => [row.id, row.data()]));
   for (const secret of [body.password, body.documentNumber, 'X0000010X', body.code, body.code.replaceAll(' ', '').toUpperCase()]) {
@@ -604,7 +605,7 @@ test('solo la cuenta propia con correo verificado y token renovado puede complet
   assert.equal((await profile.get()).exists, false);
   const clinical = adminDb.doc('dailyRecords/activation');
   await clinical.set({ patientId: id, patientUid: uid });
-  for (const path of [file.path, clinical.path]) assert.equal(await readAsPatient(token, path), 403);
+  for (const path of [file.path, clinical.path]) assert.equal(await readWithToken(token, path), 403);
 
   const original = (await file.get()).data();
   const pending = (await record.get()).data();
@@ -618,9 +619,9 @@ test('solo la cuenta propia con correo verificado y token renovado puede complet
   assert.deepEqual(created.data(), { role: 'PATIENT', active: true, patientId: id });
   assert.deepEqual(active.data(), { ...original, uid, accountActivated: true, activatedAt });
   assert.deepEqual(closed.data(), { ...pending, state: 'COMPLETED', completedAt: activatedAt });
-  for (const path of [file.path, clinical.path]) assert.equal(await readAsPatient(token, path), 200);
-  assert.equal(await readAsPatient(token, record.path), 403);
-  assert.equal(await readAsPatient(token, 'dailyRecords/pending'), 403);
+  for (const path of [file.path, clinical.path]) assert.equal(await readWithToken(token, path), 200);
+  assert.equal(await readWithToken(token, record.path), 403);
+  assert.equal(await readWithToken(token, 'dailyRecords/pending'), 403);
   await expectStatus(await statusOf(token), 'COMPLETED', true);
   await expectStatus(await complete(token), 'COMPLETED', true);
   for (const snapshot of [active, closed, created]) {
@@ -630,7 +631,7 @@ test('solo la cuenta propia con correo verificado y token renovado puede complet
   assert.equal((await complete(token)).status, 403);
   assert.equal((await statusOf(token)).status, 403);
   assert.equal((await profile.get()).get('active'), false);
-  assert.equal(await readAsPatient(token, clinical.path), 403);
+  assert.equal(await readWithToken(token, clinical.path), 403);
 });
 
 test('rechaza sesiones inválidas, cuentas deshabilitadas y consultas ajenas sin aceptar identificadores', async () => {
@@ -698,6 +699,158 @@ test('un paciente activo anterior conserva el acceso sin activación ni fecha nu
   await profile.set({ role: 'PATIENT', active: true, patientId: file.id });
   assert.equal((await statusOf(idToken)).status, 403);
   assert.equal((await complete(idToken)).status, 403);
-  assert.equal(await readAsPatient(idToken, file.path), 200);
+  assert.equal(await readWithToken(idToken, file.path), 200);
   assert.equal((await file.get()).get('activatedAt'), undefined);
 });
+
+function invite(email, role = 'NURSE') {
+  return inviteProfessional('Alba', 'Prueba Local', email, role);
+}
+
+async function newInvitation(label, role) {
+  const email = label + '@example.invalid';
+  const issued = await invite(' ' + email.toUpperCase() + ' ', role);
+  assert.ok(issued);
+  const record = privateRef('professional', email);
+  const body = { email, code: issued.code, password: randomUUID() };
+  return { email, body, record };
+}
+
+function register(body) {
+  return post('registerProfessional', body, null);
+}
+
+test('la emisión reserva el correo frente a otras invitaciones, cuentas, perfiles y prealtas', async () => {
+  assert.ok(!await invite('invalid@example.invalid', 'PATIENT'));
+  assert.ok(!await inviteProfessional('', 'Prueba', 'invalid@example.invalid', 'NURSE'));
+  for (const email of ['professional', 'legacy', 'private']) {
+    assert.ok(!await invite(email + '@example.invalid'));
+  }
+  const email = 'reserved@example.invalid';
+  const results = await Promise.all([invite(email), invite(email.toUpperCase(), 'NEPHROLOGIST')]);
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal((await create({ requestId: randomUUID(), documentNumber: '00000001R', email })).status, 409);
+
+  const patient = await newAdmission(40);
+  assert.ok(!await invite(patient.email));
+  const { body, record } = await newInvitation('separate');
+  await deniedRedemption({ ...patient.body, code: body.code });
+  await deniedRedemption({ ...body, email: patient.email, code: patient.body.code }, register);
+  assert.equal((await regenerate(1, randomUUID(), record.id)).status, 403);
+  assert.ok(!(await pendingPatients()).some(row => row.patientId === record.id));
+  assert.equal((await record.get()).get('failedAttempts'), 0);
+  assert.equal((await redeem(patient.body)).status, 200);
+});
+
+test('rechaza correo ajeno, rol elegido, código erróneo o caducado y conserva el bloqueo', async () => {
+  const { body, record, email } = await newInvitation('blocked');
+  const issued = (await record.get()).data();
+  assert.equal(issued.kind, 'PROFESSIONAL');
+  assert.equal(issued.expiresAt.toMillis() - issued.issuedAt.toMillis(), 48 * 3600000);
+  const stored = JSON.stringify(issued);
+  for (const secret of [body.code, body.code.replaceAll('-', ''), email]) assert.ok(!stored.includes(secret));
+  await deniedRedemption({ ...body, role: 'NEPHROLOGIST' }, register);
+  await deniedRedemption({ ...body, email: 'unknown@example.invalid' }, register);
+  assert.equal((await record.get()).get('failedAttempts'), 0);
+  const wrong = { ...body, code: (body.code[0] === '0' ? '1' : '0') + body.code.slice(1) };
+  for (let i = 0; i < 3; i++) await deniedRedemption(wrong, register);
+  await deniedRedemption(body, register);
+  assert.equal((await record.get()).get('failedAttempts'), 3);
+  assert.equal((await privateRef('attempts', email).get()).get('attempts').length, 4);
+  const expired = await newInvitation('expired');
+  const now = Date.now();
+  await expired.record.update({
+    issuedAt: AdminTimestamp.fromMillis(now - 48 * 3600000), expiresAt: AdminTimestamp.fromMillis(now),
+  });
+  await deniedRedemption(expired.body, register);
+  assert.equal((await expired.record.get()).get('state'), 'ISSUED');
+});
+
+test('una cuenta creada entre emisión y canje deja LINKING sin sustituir sus credenciales', async () => {
+  const { email, body, record } = await newInvitation('occupied');
+  const password = randomUUID();
+  const previous = await auth.createUser({ email, password });
+  await deniedRedemption(body, register);
+  const operation = (await record.get()).data();
+  assert.equal(operation.state, 'LINKING');
+  assert.notEqual(operation.reservedUid, previous.uid);
+  assert.ok(!('codeMac' in operation) && !JSON.stringify(operation).includes(body.password));
+  await deniedRedemption(body, register);
+  const login = await signIn(email, password);
+  assert.equal(login.localId, previous.uid);
+  assert.equal((await statusOf(login.idToken)).status, 403);
+  assert.equal((await adminDb.doc('users/' + operation.reservedUid).get()).exists, false);
+});
+
+test('detecta sustituciones de rol y de reserva antes y después de crear la cuenta', async () => {
+  const { email, body, record } = await newInvitation('tampered');
+  await record.update({ role: 'NEPHROLOGIST' });
+  await deniedRedemption(body, register);
+  await record.update({ role: 'NURSE' });
+  assert.equal((await register(body)).status, 200);
+  const login = await signIn(email, body.password);
+  const token = await verifyEmail({ login, email, uid: login.localId });
+  await record.update({ role: 'NEPHROLOGIST' });
+  assert.equal((await complete(token)).status, 403);
+  await record.update({ role: 'NURSE' });
+  await privateRef('email', email).set({ patientId: 'other' });
+  assert.equal((await complete(token)).status, 403);
+  assert.equal((await adminDb.doc('users/' + login.localId).get()).exists, false);
+});
+
+for (const role of ['NEPHROLOGIST', 'NURSE']) {
+  test(role + ' solo obtiene permisos de su rol y asignación tras verificar y completar', async () => {
+    const nurse = role === 'NURSE';
+    const { email, body, record } = await newInvitation(role.toLowerCase(), role);
+    body.email = ' ' + email.toUpperCase() + ' ';
+    const results = await Promise.all([register(body), register(body)]);
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 400]);
+    assert.deepEqual(await results.find(r => r.status === 200).json(), { next: 'SIGN_IN_TO_VERIFY_EMAIL' });
+    await deniedRedemption(body, register);
+    const login = await signIn(email, body.password);
+    const uid = login.localId;
+    const profile = adminDb.doc('users/' + uid);
+    const pending = (await record.get()).data();
+    assert.equal(pending.reservedUid, uid);
+    assert.ok(pending.consumedAt && !('codeMac' in pending) && !JSON.stringify(pending).includes(body.password));
+    const file = adminDb.doc('patients/assigned-' + role);
+    const clinical = adminDb.doc('dailyRecords/assigned-' + role);
+    await file.set({ uid: 'fiction', accountActivated: true,
+      nephrologistId: nurse ? session.localId : uid, nurseId: nurse ? uid : 'assigned' });
+    await clinical.set({ patientId: file.id, patientUid: 'fiction', status: 'PENDING' });
+    await expectStatus(await statusOf(login.idToken), 'AWAITING_EMAIL', false);
+    assert.equal((await complete(login.idToken)).status, 403);
+    assert.equal((await checkSession(login.idToken)).status, 403);
+    assert.equal(await readWithToken(login.idToken, file.path), 403);
+    const token = await verifyEmail({ email, uid, login });
+    assert.equal((await complete(login.idToken)).status, 403);
+    await expectStatus(await statusOf(token), 'AWAITING_EMAIL', true);
+    assert.equal(await readWithToken(token, clinical.path), 403);
+    assert.equal((await profile.get()).exists, false);
+    await expectStatus(await complete(token), 'COMPLETED', true);
+    const active = await profile.get();
+    assert.deepEqual(active.data(), { active: true, role, name: 'Alba', surname: 'Prueba Local' });
+    assert.ok((await adminDb.collection('patients').where('uid', '==', uid).get()).empty);
+    await expectStatus(await complete(token), 'COMPLETED', true);
+    assert.ok(active.updateTime.isEqual((await profile.get()).updateTime));
+    assert.deepEqual(await (await checkSession(token)).json(), { role });
+    for (const path of [file.path, clinical.path]) assert.equal(await readWithToken(token, path), 200);
+    for (const path of [record.path, 'patients/previous']) assert.equal(await readWithToken(token, path), 403);
+    const list = await post('listNurses', {}, token);
+    assert.equal(list.status, nurse ? 403 : 200);
+    const client = environment.authenticatedContext(uid).firestore();
+    await assert.rejects(updateDoc(doc(client, profile.path), { role: nurse ? 'NEPHROLOGIST' : 'NURSE' }),
+      { code: 'permission-denied' });
+    const review = updateDoc(doc(client, clinical.path), {
+      status: 'VALIDATED', reviewedBy: uid, reviewedAt: serverTimestamp(), nurseNotes: '',
+    });
+    if (nurse) {
+      await review;
+      const { nurses } = await (await post('listNurses', {})).json();
+      assert.ok(nurses.some(row => row.id === uid && row.name === 'Alba Prueba Local'));
+    } else await assert.rejects(review, { code: 'permission-denied' });
+    await profile.update({ active: false });
+    assert.equal((await complete(token)).status, 403);
+    assert.equal(await readWithToken(token, file.path), 403);
+  });
+}

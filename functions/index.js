@@ -4,7 +4,7 @@ const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
 const { createPreAdmission, listNurses, listPendingPatients, regenerateCode } = require('./preAdmission');
 const { redeemCode } = require('./redemption');
-const { patientActivation } = require('./activation');
+const { accountActivation } = require('./activation');
 
 // Comprobar el entorno antes de abrir cualquier conexión de Admin SDK.
 function isLocalBackend() {
@@ -57,12 +57,13 @@ exports.createPreAdmission = onRequest((req, res) => professionalRequest(req, re
 exports.listPendingPatients = onRequest((req, res) => professionalRequest(req, res, listPendingPatients));
 exports.regenerateCode = onRequest((req, res) => professionalRequest(req, res, regenerateCode));
 
-exports.redeemCode = onRequest(async (req, res) => {
+async function redemptionRequest(req, res, professional) {
   try {
     if (!prepareRequest(req, res)) return;
     // En el emulador solo confiamos en la conexión local, nunca en cabeceras del cliente.
     const origin = req.socket.remoteAddress || 'local';
-    if (req.is('application/json') && await redeemCode(req.body, origin)) {
+    if (req.is('application/json') && !Object.keys(req.query).length &&
+        await redeemCode(req.body, origin, professional)) {
       return res.json({ next: 'SIGN_IN_TO_VERIFY_EMAIL' });
     }
     return res.status(400).json({ error: 'REDEMPTION_FAILED' });
@@ -70,7 +71,10 @@ exports.redeemCode = onRequest(async (req, res) => {
     // No exponer detalles de Auth, Firestore ni el cuerpo de la petición.
     return res.sendStatus(503);
   }
-});
+}
+
+exports.redeemCode = onRequest((req, res) => redemptionRequest(req, res, false));
+exports.registerProfessional = onRequest((req, res) => redemptionRequest(req, res, true));
 
 async function activationRequest(req, res, complete) {
   try {
@@ -81,7 +85,7 @@ async function activationRequest(req, res, complete) {
         Array.isArray(req.body) || Object.keys(req.body).length || Object.keys(req.query).length) {
       return res.sendStatus(400);
     }
-    const result = await patientActivation(token, complete);
+    const result = await accountActivation(token, complete);
     if (!result) return res.sendStatus(403);
     return res.json(result);
   } catch (error) {

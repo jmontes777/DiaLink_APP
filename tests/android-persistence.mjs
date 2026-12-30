@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { parseEnv, promisify } from 'node:util';
+import { readFileSync } from 'node:fs';
+import { execFile, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { writeFileSync } from 'node:fs';
@@ -16,10 +20,11 @@ assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080');
 const firebaseOnly = process.argv.includes('--firebase-only');
 const doctorOnly = process.env.DIALINK_DOCTOR_ONLY === '1';
 const admissionOnly = process.env.DIALINK_ADMISSION_ONLY === '1';
+const activationOnly = process.env.DIALINK_ACTIVATION_ONLY === '1';
 assert.ok(!firebaseOnly || doctorOnly);
 const adb = (...args) => {
   const result = spawnSync(process.env.DIALINK_ADB, ['-s', 'emulator-5584', ...args],
-    { encoding: 'utf8', timeout: 240000 });
+    { encoding: 'utf8', timeout: activationOnly ? 420000 : 240000 });
   assert.equal(result.status, 0, 'Fallo en ADB durante la prueba local');
   return result.stdout;
 };
@@ -35,6 +40,46 @@ if (!firebaseOnly) {
 
 // Cuentas desechables. No escribir la contraseña ni los tokens en el informe.
 const password = randomUUID();
+
+// Solo en el AVD temporal. Entregar el secreto una vez, sin archivos ni argumentos.
+async function runActivation(journey, args) {
+  let secret = password;
+  if (journey !== 'activationJourney') {
+    const role = journey === 'registerDoctor' ? 'NEPHROLOGIST' : 'NURSE';
+    const fromFunctions = createRequire(new URL('../functions/index.js', import.meta.url));
+    const admin = fromFunctions('firebase-admin/app');
+    const { inviteProfessional } = fromFunctions('./inviteProfessional');
+    const keys = parseEnv(readFileSync('functions/.env.local', 'utf8'));
+    process.env.IDENTITY_KEY = keys.IDENTITY_KEY;
+    process.env.CODE_KEY = keys.CODE_KEY;
+    const app = admin.initializeApp({ projectId });
+    try {
+      const invitation = await inviteProfessional('Alba', 'Prueba Local', role.toLowerCase() + '@example.invalid', role);
+      assert.ok(invitation);
+      secret = invitation.code;
+    } finally {
+      await admin.deleteApp(app);
+    }
+  }
+  const server = createServer(socket => {
+    server.close();
+    socket.end(secret + '\n');
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  let port;
+  try {
+    port = adb('reverse', 'tcp:0', 'tcp:' + server.address().port).trim();
+    assert.match(port, /^\d+$/);
+    const command = ['-s', 'emulator-5584', ...args, '-e', 'port', port,
+      'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner'];
+    const result = await promisify(execFile)(process.env.DIALINK_ADB, command, { timeout: 420000 })
+      .catch(() => { throw new Error('Error de instrumentación en ADB'); });
+    return result.stdout;
+  } finally {
+    if (server.listening) server.close();
+    if (port) adb('reverse', '--remove', 'tcp:' + port);
+  }
+}
 async function account() {
   const email = randomUUID() + '@example.invalid';
   const response = await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-dialink-only', {
@@ -57,7 +102,7 @@ const inactiveNurse = await account();
 const recordsOnly = process.env.DIALINK_RECORDS_ONLY === '1';
 // M-01: modo independiente para el historial del paciente (solo lectura).
 const historyOnly = process.env.DIALINK_HISTORY_ONLY === '1';
-assert.ok([recordsOnly, historyOnly, doctorOnly, admissionOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
+assert.ok([recordsOnly, historyOnly, doctorOnly, admissionOnly, activationOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
 const secondDoctor = doctorOnly ? await account() : null;
 const doctorApp = doctorOnly ? initializeApp({ projectId, apiKey: 'demo-dialink-only' }, 'doctor-test') : null;
 const env = await initializeTestEnvironment({ projectId, firestore: { host: '127.0.0.1', port: 8080 } });
@@ -237,18 +282,20 @@ try {
   }
 
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
-  const journeys = firebaseOnly ? [] : admissionOnly ? ['admissionJourney'] : doctorOnly ? ['doctorJourney'] : historyOnly ? ['historyJourney']
+  const journeys = firebaseOnly ? [] : activationOnly ? ['activationJourney', 'registerDoctor', 'registerNurse']
+    : admissionOnly ? ['admissionJourney'] : doctorOnly ? ['doctorJourney'] : historyOnly ? ['historyJourney']
     : recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
   for (const journey of journeys) {
     console.log(`Ejecutando ${journey} en demo-dialink`);
-    const result = adb('shell', 'am', 'instrument', '-w', '-e', 'class',
+    const args = ['shell', 'am', 'instrument', '-w', '-e', 'class',
       `com.example.dialinkapp.AndroidPersistenceTest#${journey}`, '-e', 'email', patient.email,
       '-e', 'nurseEmail', nurse.email, '-e', 'doctorEmail', doctor.email, '-e', 'otherUid', other.uid,
       ...(doctorOnly ? ['-e', 'secondDoctorEmail', secondDoctor.email] : []),
       '-e', 'teamEmail', teamNurse.email, '-e', 'emptyEmail', emptyNurse.email,
-      '-e', 'inactiveEmail', inactiveNurse.email, '-e', 'otherEmail', other.email, '-e', 'password', password,
+      '-e', 'inactiveEmail', inactiveNurse.email, '-e', 'otherEmail', other.email];
+    const result = activationOnly ? await runActivation(journey, args) : adb(...args, '-e', 'password', password,
       'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
-    if (admissionOnly) {
+    if (admissionOnly || activationOnly) {
       // Evitar volcados del árbol de Compose con campos o códigos.
       console.log(result.split('\n').filter(line => /AndroidPersistenceTest\.kt:\d+|OK \(1 test\)/.test(line)).join('\n'));
     } else console.log(result.replaceAll(password, '[oculto]').replace(/[\w-]+@example\.invalid/g, '[ficticio]'));
@@ -261,6 +308,9 @@ try {
       }
     }
     assert.ok(result.includes('OK (1 test)'), 'Falló la prueba instrumentada');
+    if (activationOnly && journey.startsWith('register')) {
+      adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/professional', resolve('.cache'));
+    }
   }
   if (doctorOnly) {
     const auth = getAuth(doctorApp);
@@ -285,8 +335,9 @@ try {
       console.log(panel);
       assert.match(panel, /OK \(2 tests\)/);
     }
-  } else if (admissionOnly) {
-    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/admission', resolve('.cache'));
+  } else if (admissionOnly || activationOnly) {
+    const folder = activationOnly ? 'activation' : 'admission';
+    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/' + folder, resolve('.cache'));
     await env.withSecurityRulesDisabled(async context => {
       const db = context.firestore();
       const patients = await getDocsFromServer(query(collection(db, 'patients'), where('email', '==', 'alta@example.invalid')));
@@ -294,12 +345,18 @@ try {
       const patient = patients.docs[0];
       assert.equal(patient.get('nurseId'), teamNurse.uid);
       assert.equal(patient.get('nephrologistId'), doctor.uid);
-      assert.equal(patient.get('accountActivated'), false);
+      assert.equal(patient.get('accountActivated'), activationOnly);
       const activation = await getDocFromServer(doc(db, 'activations', 'patient_' + patient.id));
-      assert.equal(activation.get('version'), 2);
-      assert.equal(activation.get('state'), 'ISSUED');
+      assert.equal(activation.get('version'), activationOnly ? 1 : 2);
+      assert.equal(activation.get('state'), activationOnly ? 'COMPLETED' : 'ISSUED');
+      if (activationOnly) {
+        assert.equal(patient.get('uid'), activation.get('reservedUid'));
+        const profile = await getDocFromServer(doc(db, 'users', patient.get('uid')));
+        assert.deepEqual(profile.data(), { active: true, role: 'PATIENT', patientId: patient.id });
+      }
     });
-    console.log('Prealta y regeneración verificadas. Capturas sin código en .cache/admission.');
+    console.log(activationOnly ? 'Activación y vínculo verificados. Capturas en .cache/activation.'
+      : 'Prealta y regeneración verificadas. Capturas sin código en .cache/admission.');
   } else if (historyOnly) {
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/history', resolve('.cache'));
     // El historial es de solo lectura: los registros y las incidencias no cambian.

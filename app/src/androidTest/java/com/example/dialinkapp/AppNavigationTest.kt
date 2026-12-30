@@ -1,5 +1,7 @@
 package com.example.dialinkapp
 
+import com.example.dialinkapp.repository.ActivationStatus
+
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -77,6 +79,11 @@ class AppNavigationTest {
 
         override suspend fun readVerifiedProfile(uid: String): Map<String, Any> =
             mapOf("role" to role.name, "active" to true)
+
+        override suspend fun activationStatus(uid: String, complete: Boolean): ActivationStatus =
+            error("Perfil de prueba ya activo")
+        override suspend fun refresh(uid: String) = Unit
+        override suspend fun sendVerification(uid: String) = Unit
 
         override fun signOut() {
             uid = null

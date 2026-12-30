@@ -55,8 +55,11 @@ try {
     $configured = & $adb -s $serial emu proxy set http://127.0.0.1:18585
     if ($proxy.HasExited -or !($configured -match 'OK')) { throw 'Error de aislamiento del AVD' }
 
-    $services = if ($env:DIALINK_ADMISSION_ONLY -eq '1') { 'auth,firestore,functions' } else { 'auth,firestore' }
-    & .\node_modules\.bin\firebase.cmd emulators:exec --project demo-dialink --only $services --non-interactive "node tests/android-persistence.mjs"
+    $activation = $env:DIALINK_ACTIVATION_ONLY -eq '1'
+    $services = if ($activation -or $env:DIALINK_ADMISSION_ONLY -eq '1') { 'auth,firestore,functions' } else { 'auth,firestore' }
+    $cli = @('.\node_modules\firebase-tools\lib\bin\firebase.js')
+    if ($activation) { $cli = @('--require', './tests/hide-verification-link.cjs') + $cli }
+    & node.exe @cli emulators:exec --project demo-dialink --only $services --non-interactive "node tests/android-persistence.mjs"
     if ($LASTEXITCODE) { throw 'Fallo en la prueba de persistencia' }
 } finally {
     if ($avd -and !$avd.HasExited) { & $adb -s $serial emu kill }

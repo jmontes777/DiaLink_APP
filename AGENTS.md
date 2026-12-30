@@ -98,7 +98,7 @@ Esta estructura refleja la información comunicada por el equipo; verificarla co
 Modelo Firestore aprobado para la implementación local de T-15:
 - `users/{uid}`: identidad de acceso, `role`, `active` y referencia a paciente si corresponde. El acceso requiere `active` igual al booleano `true`.
 - `patients/{patientId}`: identidad clínica, UID vinculado, identificadores del equipo asistencial y estado de activación.
-- `activations/{activationId}`: referencia al paciente, verificador protegido del código, expiración y estado de consumo. Solo accesible desde backend de confianza.
+- `activations/{activationId}` guarda las activaciones de paciente, invitaciones profesionales, verificadores y reservas de identidad. Solo es accesible desde el backend de confianza.
 
 La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surname`, `email`, `birthDate`, `phone`, `nephrologistId`, `nurseId`, `accountActivated` y `createdAt`. Conservar estos nombres al trabajar con las fichas. El campo `patientUid` de los registros es distinto de `uid` de la ficha.
 
@@ -181,13 +181,33 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - Exigir que Auth y el token renovado confirmen el mismo correo verificado. `completeActivation` crea el perfil activo `PATIENT`, vincula la ficha con `activatedAt` y pasa a `COMPLETED` con `completedAt` en una transacción. Solo reconocer un reintento con el vínculo íntegro. Nunca reparar ni reactivar perfiles automáticamente.
 - Para T-16.3, distinguir perfil ausente de error de lectura o perfil inactivo al iniciar o restaurar sesión. Solo una operación propia reconocida en `AWAITING_EMAIL` permite una pantalla restringida, sin rol ni panel. Tras verificar, recargar la cuenta, renovar el token y completar. Releer perfil y ficha del servidor y comprobar el vínculo recíproco antes de abrir el panel. Mantener el acceso profesional actual.
 
+### Activación Android local (T-16.3)
+
+- [T-16.3](T-16.3.md) conecta el canje y la verificación solo en la copia de integración de `demo-dialink`. Conservar el formulario en memoria sin guardar documento, código ni contraseñas. Si la respuesta del canje es incierta, probar el acceso habitual y seguir T-16.1 antes de repetirlo.
+- Solo un perfil ausente confirmado en el servidor permite consultar la activación propia. `PendingVerification` carece de rol y de rutas clínicas. El envío es manual y la espera provisional entre envíos es de 60 segundos en el ViewModel. Al comprobar, recargar Auth, renovar el token y consultar antes de completar. Si ya terminó, releer el perfil y la ficha sin repetir el cierre.
+- Todos los pacientes requieren perfil activo y vínculo recíproco confirmado en el servidor. Mantener el acceso de fichas anteriores sin exigirles una activación privada. No habilitar el acceso de perfiles inactivos o incoherentes.
+- Con Pixel_8, las claves locales existentes y los demás modos desactivados, usar `$env:DIALINK_ACTIVATION_ONLY = '1'`, ejecutar `npm.cmd run test:android` y retirar la variable con `Remove-Item Env:DIALINK_ACTIVATION_ONLY`. El buzón del emulador solo se consulta desde la prueba. Mantener el filtro del enlace de la CLI y las capturas sin secretos en `.cache/activation`.
+
+### Registro profesional local (T-17.1)
+
+- [T-17.1](T-17.1.md) añade la emisión administrativa con `node functions/inviteProfessional.js "Nombre" "Apellidos" "correo@example.invalid" NURSE` en una terminal interactiva, mientras se ejecuta `npm.cmd run backend`. Usar solo datos ficticios en `demo-dialink`. El hospital autoriza `NURSE` o `NEPHROLOGIST`. No hay función HTTP de emisión ni rol administrador.
+- `professional_{digest}` con `kind = PROFESSIONAL` identifica la invitación. Comparte la reserva `email_{digest}` con la prealta de pacientes. Mantener `patient_{patientId}` sin campo `kind` para las activaciones de pacientes. El código individual se muestra una sola vez, caduca a las 48 horas y se consume al pasar a `LINKING`.
+- `registerProfessional` recibe exclusivamente `email`, `code` y `password` por POST sin sesión. Comparte los límites y la respuesta de `redeemCode`. El canje deja la cuenta sin perfil en `AWAITING_EMAIL`. Reutilizar `getActivationStatus` y `completeActivation` con token renovado y cuerpo vacío. Al verificar, el servidor crea solo el perfil profesional con `name`, `surname`, `role` y `active = true` y cierra la invitación.
+- Probar el backend con `npm.cmd run test:backend`.
+
+### Registro profesional en Android (T-17.2)
+
+- [T-17.2](T-17.2.md) separa «Activar mi cuenta de paciente» y «Registrarme como profesional». Las dos rutas reutilizan `SignUpPage` y `SignUpViewModel` con estado independiente. El registro profesional solo envía correo, código y contraseña a `registerProfessional`. Ante un resultado incierto, probar el inicio de sesión y seguir T-17.1 antes de repetir.
+- La verificación restringida es común. `confirmActivation` relee el perfil activo del servidor con el mismo UID. Solo el rol de ese perfil determina el panel. Para pacientes se mantiene la comprobación recíproca de la ficha. No exigir una invitación a usuarios activos anteriores.
+- El modo `DIALINK_ACTIVATION_ONLY` de T-16.3 incluye `activationJourney`, `registerDoctor` y `registerNurse`. Los secretos de prueba se entregan en memoria mediante un canal temporal de ADB en el AVD aislado. Usar exclusivamente datos ficticios. Revisar las capturas al 100 % y al 200 % en `.cache/professional`.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.
 - Activación mediante operación de servidor (Functions y Admin SDK en emuladores locales). No permitir que el cliente liste códigos/fichas pendientes ni cree perfiles autorizados. Código de alta entropía, uso único, caducidad, verificador protegido, límites de intentos y errores genéricos que eviten enumeración de usuarios. Prever consumo concurrente, reintentos y recuperación ante fallos parciales entre Auth y Firestore; no afirmar que ambas operaciones son una única transacción.
 - No almacenar contraseñas en Firestore, logs ni estado persistente; no incluir credenciales, claves privadas, tokens o datos personales reales en el repositorio o prompts. Usar exclusivamente datos ficticios en pruebas. No registrar DNI, código o datos clínicos en logs.
 - No desplegar ni cambiar reglas, proveedores, cuentas, facturación o recursos remotos Firebase sin aprobación expresa. Priorizar Firebase Emulator Suite para pruebas locales; Cloud Functions en producción puede requerir un plan con facturación. No activar servicios de pago.
-- La recuperación de contraseña y el aprovisionamiento de sanitarios deberán diseñarse explícitamente; no fingir que están implementados.
+- La recuperación de contraseña sigue pendiente. El aprovisionamiento de sanitarios se limita al backend local de T-17.1.
 
 ## 5. Sistema de diseño (ya definido)
 
@@ -238,9 +258,9 @@ Objetivo WCAG 2.1 AA aplicado al contexto móvil y buenas prácticas Android. Co
 
 ## 8. Punto de partida conocido y prioridades inmediatas
 
-Las tareas 01, 01.1 y 01.2 corrigieron el acceso provisional, separaron `FirestoreRepo` y limitaron las rutas a la sesión autorizada. `SignUpPage.kt` sigue siendo provisional. Enfermería dispone de revisión, derivación y consulta de resoluciones, y nefrología de un panel de consulta y resolución de incidencias. El estado de la configuración remota, las colecciones y las reglas de Firebase debe verificarse con el equipo.
+Las tareas 01, 01.1 y 01.2 corrigieron el acceso provisional, separaron `FirestoreRepo` y limitaron las rutas a la sesión autorizada. `SignUpPage.kt` permite el canje local de pacientes. Enfermería dispone de revisión, derivación y consulta de resoluciones, y nefrología de un panel de consulta y resolución de incidencias. El estado de la configuración remota, las colecciones y las reglas de Firebase debe verificarse con el equipo.
 
-El backend local incluye T-15 y la activación de T-16.1 y T-16.2. Mantener el aislamiento de Firebase remoto y definir el aprovisionamiento de profesionales antes de implementar su registro.
+El backend local incluye la prealta, la activación de pacientes y el registro profesional por invitación. El registro en Android se prueba exclusivamente en la copia aislada de `demo-dialink`.
 
 ## 9. Requisitos mínimos obligatorios de la asignatura
 

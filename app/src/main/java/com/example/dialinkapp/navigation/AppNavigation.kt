@@ -17,6 +17,7 @@ import com.example.dialinkapp.AuthViewModel
 import com.example.dialinkapp.UserRole
 import com.example.dialinkapp.screens.authentication.LoginPage
 import com.example.dialinkapp.screens.authentication.SignUpPage
+import com.example.dialinkapp.screens.authentication.VerificationPage
 import com.example.dialinkapp.screens.doctor.HomeDoctor
 import com.example.dialinkapp.screens.nurse.HomeNurse
 import com.example.dialinkapp.screens.nurse.IncidentState
@@ -40,6 +41,7 @@ import com.example.dialinkapp.screens.patient.RecordLiquidScreen
 import com.example.dialinkapp.screens.patient.RecordVitalSignsScreen
 
 private const val LOGIN = "Login"
+private const val PROFESSIONAL_SIGN_UP = "ProfessionalSignUp"
 private const val ACTIVATION = "SignUpPage"
 private const val HOME_NURSE = "HomeNurse"
 private const val NURSE_PATIENTS = "NursePatients"
@@ -52,6 +54,15 @@ private const val HOME_DOCTOR = "HomeDoctor"
 @Composable
 fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
     val state = authViewModel.authState.observeAsState(AuthState.Loading)
+    val pending = state.value as? AuthState.PendingVerification
+    if (pending != null) {
+        // Mientras no haya perfil, ni siquiera se construye el grafo de paneles.
+        key(pending.uid) {
+            VerificationPage(pending, authViewModel::sendVerification,
+                authViewModel::checkVerification, authViewModel::signOut)
+        }
+        return
+    }
     val session = state.value as? AuthState.Authenticated
     val role = session?.role
     val startDestination = when (role) {
@@ -83,8 +94,14 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                             onLogin = authViewModel::login,
                             onActivateAccount = {
                                 navController.navigate(ACTIVATION) { launchSingleTop = true }
+                            },
+                            onRegisterProfessional = {
+                                navController.navigate(PROFESSIONAL_SIGN_UP) { launchSingleTop = true }
                             }
                         )
+                    }
+                    composable(PROFESSIONAL_SIGN_UP) {
+                        SignUpPage(onBack = { navController.popBackStack() }, professional = true)
                     }
                     composable(ACTIVATION) {
                         SignUpPage(onBack = { navController.popBackStack() })

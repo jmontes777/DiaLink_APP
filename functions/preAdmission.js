@@ -31,6 +31,10 @@ function validEmail(email) {
     /^[a-z0-9_%+'-]+(?:\.[a-z0-9_%+'-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(email);
 }
 
+function validName(value) {
+  return typeof value === 'string' && /^[\p{L}\p{M} .’'-]{1,120}$/u.test(value) && /\p{L}/u.test(value);
+}
+
 function normalizeAdmission(body) {
   const fields = ['requestId', 'name', 'surname', 'documentNumber', 'birthDate', 'email', 'phone', 'nurseId'];
   if (!body || Object.keys(body).length !== fields.length ||
@@ -42,8 +46,7 @@ function normalizeAdmission(body) {
   const documentNumber = normalizeDocument(body.documentNumber);
   const email = body.email.trim().toLowerCase();
   const phone = body.phone.replace(/[ -]/g, '');
-  const validName = /^[\p{L}\p{M} .’'-]{1,120}$/u;
-  if (![name, surname].every(value => validName.test(value) && /\p{L}/u.test(value))) return null;
+  if (!validName(name) || !validName(surname)) return null;
   if (!requestIdPattern.test(requestId) || !documentNumber) return null;
   if (!nurseId.trim() || nurseId.length > 128 || /[/\x00-\x1f]|^\.{1,2}$|^__.*__$/.test(nurseId)) return null;
   if (!/^\+?[0-9]{7,15}$/.test(phone) || !validEmail(email)) return null;
@@ -71,12 +74,18 @@ function validKeys() {
   return validKey(IDENTITY_KEY) && validKey(CODE_KEY) && CODE_KEY !== IDENTITY_KEY;
 }
 
-function issueCode(patientId, version, uid, requestRef, code) {
+function issuedCode(version, codeMac) {
   const issuedAt = Timestamp.now();
   return {
-    patientId, version, state: 'ISSUED', issuedBy: uid, issuedAt,
+    version, state: 'ISSUED', issuedAt, codeMac,
     expiresAt: Timestamp.fromMillis(issuedAt.toMillis() + 48 * hour),
-    codeMac: mac(process.env.CODE_KEY, patientId, version, code), lastRequestId: requestRef.id,
+  };
+}
+
+function issueCode(patientId, version, uid, requestRef, code) {
+  return {
+    ...issuedCode(version, mac(process.env.CODE_KEY, patientId, version, code)),
+    patientId, issuedBy: uid, lastRequestId: requestRef.id,
   };
 }
 
@@ -99,12 +108,15 @@ async function emailTaken(email, db) {
   } catch (error) {
     if (error.code !== 'auth/user-not-found') throw error;
   }
-  // Las fichas antiguas del conjunto local no siempre tienen reserva ni cuenta Auth.
-  const patients = await db.collection('patients').select('email').get();
-  return patients.docs.some(doc => {
-    const value = doc.get('email');
-    return typeof value === 'string' && value.trim().toLowerCase() === email;
-  });
+  // Las fichas y perfiles antiguos pueden carecer de reserva y de cuenta Auth.
+  for (const collection of ['patients', 'users']) {
+    const records = await db.collection(collection).select('email').get();
+    if (records.docs.some(doc => {
+      const value = doc.get('email');
+      return typeof value === 'string' && value.trim().toLowerCase() === email;
+    })) return true;
+  }
+  return false;
 }
 
 async function createPreAdmission(uid, body, response) {
@@ -158,13 +170,18 @@ async function createPreAdmission(uid, body, response) {
 
 function pendingStatus(file, activation, now) {
   if (file.get('accountActivated') !== false || file.get('uid') !== null ||
-      !activation || activation.patientId !== file.id ||
+      !activation || 'kind' in activation || activation.patientId !== file.id ||
       !Number.isSafeInteger(activation.version) || activation.version < 1) return null;
   if (activation.state === 'LINKING' || activation.state === 'AWAITING_EMAIL') return activation.state;
-  // No reparar automáticamente una vinculación parcial o un estado desconocido.
+  return codeStatus(activation, now);
+}
+
+// No reparar automáticamente una vinculación parcial o un estado desconocido.
+function codeStatus(activation, now) {
   if (activation.state !== 'ISSUED' || !(activation.expiresAt instanceof Timestamp) ||
       typeof activation.codeMac !== 'string' || !/^[a-f0-9]{64}$/.test(activation.codeMac) || 'consumedAt' in activation ||
-      'reservedUid' in activation || 'operationId' in activation || 'completedAt' in activation) return null;
+      'reservedUid' in activation || 'operationId' in activation || 'completedAt' in activation ||
+      'linkMac' in activation) return null;
   return now >= activation.expiresAt.toMillis() ? 'EXPIRED' : 'VALID';
 }
 
@@ -236,4 +253,5 @@ async function regenerateCode(uid, body, response) {
 module.exports = {
   createPreAdmission, listNurses, listPendingPatients, regenerateCode,
   normalizeDocument, validEmail, validKeys, mac, codeAlphabet, pendingStatus, hour,
+  validName, emailTaken, generateCode, issuedCode, codeStatus,
 };

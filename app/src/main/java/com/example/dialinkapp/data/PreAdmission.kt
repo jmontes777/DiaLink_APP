@@ -32,20 +32,28 @@ internal data class AdmissionForm(
             text.any { it.isLetter() }
         if (!validName(name)) put("name", "Revisa el nombre (hasta 120 caracteres).")
         if (!validName(surname)) put("surname", "Revisa los apellidos (hasta 120 caracteres).")
-        val id = document.uppercase().replace(Regex("[ -]"), "")
-        val number = if (id.firstOrNull() in listOf('X', 'Y', 'Z'))
-            "XYZ".indexOf(id.first()).toString() + id.drop(1) else id
-        if (!number.matches(Regex("[0-9]{8}[A-Z]")) ||
-            "TRWAGMYFPDXBNJZSQVHLCKE"[number.take(8).toInt() % 23] != id.last()
-        ) put("document", "Comprueba el número y la letra.")
+        if (!validDocument(document)) put("document", "Comprueba el número y la letra.")
         if (birth == null || admissionDate(birth, "yyyy-MM-dd") >
             admissionDate(System.currentTimeMillis(), "yyyy-MM-dd", "Europe/Madrid")
         ) put("birth", "Selecciona un día que no sea futuro.")
-        if (email.trim().length > 254 || !email.trim().lowercase().matches(
-                Regex("[a-z0-9_%+'-]+(?:\\.[a-z0-9_%+'-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}")
-            )) put("email", "Revisa el correo electrónico.")
+        if (!validEmail(email)) put("email", "Revisa el correo electrónico.")
         if (!phone.replace(Regex("[ -]"), "").matches(Regex("\\+?[0-9]{7,15}")))
             put("phone", "Introduce de 7 a 15 dígitos.")
         if (nurse == null) put("nurse", "Selecciona un profesional de enfermería.")
     }
+}
+
+internal fun validEmail(email: String): Boolean {
+    val normalized = email.trim().lowercase()
+    return normalized.length <= 254 && normalized.matches(
+        Regex("[a-z0-9_%+'-]+(?:\\.[a-z0-9_%+'-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}")
+    )
+}
+
+internal fun validDocument(document: String): Boolean {
+    val id = document.uppercase().replace(Regex("[ -]"), "")
+    if (!id.matches(Regex("(?:[0-9]{8}|[XYZ][0-9]{7})[A-Z]"))) return false
+    val prefix = "XYZ".indexOf(id.first())
+    val number = if (prefix >= 0) prefix.toString() + id.drop(1) else id
+    return "TRWAGMYFPDXBNJZSQVHLCKE"[number.take(8).toInt() % 23] == id.last()
 }

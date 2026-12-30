@@ -2,6 +2,7 @@ const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const { validEmail, validKeys } = require('./preAdmission');
 const { linkMac, validAssignment } = require('./redemption');
+const { validProfessionalLink } = require('./professional');
 
 // El paciente ya no necesita volver a introducir el documento ni el código.
 async function validReservations(transaction, db, file, activation) {
@@ -22,7 +23,7 @@ async function uniqueLink(transaction, db, uid, patientId, completed) {
     profiles.size === 1 && profiles.docs[0].id === uid;
 }
 
-async function patientActivation(token, complete) {
+async function accountActivation(token, complete) {
   if (!validKeys()) throw new Error('Claves locales no disponibles');
   const auth = getAuth();
   const claims = await auth.verifyIdToken(token, true);
@@ -43,31 +44,38 @@ async function patientActivation(token, complete) {
     const { state, patientId, operationId, version, completedAt } = activation;
     const completed = state === 'COMPLETED';
     if (state !== 'AWAITING_EMAIL' && !completed) return null;
-    if (typeof patientId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(patientId) ||
-        record.id !== 'patient_' + patientId || typeof operationId !== 'string' || !operationId ||
+    if (typeof operationId !== 'string' || !operationId ||
         !Number.isSafeInteger(version) || version < 1 || !(activation.consumedAt instanceof Timestamp) ||
-        'codeMac' in activation || (!completed && 'completedAt' in activation)) return null;
+        'codeMac' in activation || (!completed && 'completedAt' in activation) ||
+        (completed && (!emailVerified || !(completedAt instanceof Timestamp)))) return null;
 
-    const file = await transaction.get(db.collection('patients').doc(patientId));
-    if (file.get('email') !== account.email ||
-        !await validReservations(transaction, db, file, activation) ||
-        !await validAssignment(transaction, db, file, uid, completed) ||
-        !await uniqueLink(transaction, db, uid, patientId, completed)) return null;
-
-    if (completed) {
-      // Reintento tras perder la respuesta. Nunca reparar ni reactivar perfiles.
-      if (!emailVerified || !(completedAt instanceof Timestamp) ||
-          !completedAt.isEqual(file.get('activatedAt'))) return null;
-      return { state, emailVerified };
+    let profile;
+    let file;
+    if (activation.kind === 'PROFESSIONAL') {
+      if (!await validProfessionalLink(transaction, db, record, account.email, completed)) return null;
+      const { name, surname, role } = activation;
+      profile = { name, surname, role, active: true };
+    } else {
+      // Las activaciones de pacientes anteriores no tienen campo kind.
+      if ('kind' in activation || typeof patientId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(patientId) ||
+          record.id !== 'patient_' + patientId) return null;
+      file = await transaction.get(db.collection('patients').doc(patientId));
+      if (file.get('email') !== account.email ||
+          !await validReservations(transaction, db, file, activation) ||
+          !await validAssignment(transaction, db, file, uid, completed) ||
+          !await uniqueLink(transaction, db, uid, patientId, completed) ||
+          (completed && !completedAt.isEqual(file.get('activatedAt')))) return null;
+      profile = { role: 'PATIENT', active: true, patientId };
     }
-    if (!complete) return { state, emailVerified };
+    // Un reintento solo reconoce un cierre íntegro. Nunca reparar ni reactivar perfiles.
+    if (completed || !complete) return { state, emailVerified };
 
     const now = FieldValue.serverTimestamp();
-    transaction.create(db.collection('users').doc(uid), { role: 'PATIENT', active: true, patientId });
-    transaction.update(file.ref, { uid, accountActivated: true, activatedAt: now });
+    transaction.create(db.collection('users').doc(uid), profile);
+    if (file) transaction.update(file.ref, { uid, accountActivated: true, activatedAt: now });
     transaction.update(record.ref, { state: 'COMPLETED', completedAt: now });
     return { state: 'COMPLETED', emailVerified: true };
   });
 }
 
-module.exports = { patientActivation };
+module.exports = { accountActivation };
