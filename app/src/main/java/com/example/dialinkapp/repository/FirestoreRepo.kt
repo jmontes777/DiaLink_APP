@@ -6,6 +6,14 @@ import com.example.dialinkapp.data.AdmissionReceipt
 import com.example.dialinkapp.data.NurseOption
 import com.example.dialinkapp.data.PendingPatient
 import com.example.dialinkapp.data.Prescription
+import com.example.dialinkapp.data.PrescriptionNotice
+import com.google.firebase.firestore.MetadataChanges
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import com.example.dialinkapp.data.PrescriptionForm
 import com.example.dialinkapp.data.Publication
 import com.example.dialinkapp.data.PublicationResult
@@ -434,6 +442,69 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
 
     suspend fun loadPrescription(patientId: String): Prescription? {
         return currentPrescription(prescriptionPatient(patientId), checkNotNull(doctorUid))
+    }
+
+    private fun notifications(uid: String) = FirebaseFirestore.getInstance()
+        .collection("users").document(uid).collection("notifications")
+
+    private fun DocumentSnapshot.notice(): PrescriptionNotice {
+        val source = checkNotNull(getString("sourceId"))
+        check(id == "prescription_$source" && contains("readAt"))
+        val created = when (getString("type")) {
+            "PRESCRIPTION_CREATED" -> true
+            "PRESCRIPTION_UPDATED" -> false
+            else -> error("Tipo de aviso desconocido")
+        }
+        return PrescriptionNotice(source, timeMillis("createdAt"), created, getTimestamp("readAt") == null)
+    }
+
+    // Cancelar la tarea retira también la escucha aunque la validación aún esté en curso.
+    suspend fun listenNotifications(
+        uid: String, pending: Boolean, limit: Int, onResult: (List<PrescriptionNotice>?) -> Unit
+    ): Unit = coroutineScope {
+        val owner = verifiedOwner()
+        check(owner.uid == uid)
+        var query = notifications(uid).whereEqualTo("patientId", owner.patientId)
+        if (pending) query = query.whereEqualTo("readAt", null)
+        if (limit > 1) query = query.orderBy("createdAt", Query.Direction.DESCENDING)
+        var waiting: Job? = null
+        var confirmed = false
+        val listener = query.limit(limit.toLong()).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, _ ->
+            if (!isActive) return@addSnapshotListener
+            waiting?.cancel()
+            if (snapshot == null || FirebaseAuth.getInstance().currentUser?.uid != uid) {
+                onResult(null)
+            } else if (snapshot.metadata.isFromCache) {
+                // La primera captura suele ser local. Nunca confirma una bandeja vacía.
+                if (confirmed) onResult(null)
+                else waiting = launch { delay(5000); onResult(null) }
+            } else if (!snapshot.metadata.hasPendingWrites()) {
+                confirmed = true
+                val notices = try {
+                    snapshot.documents.map { it.notice() }
+                } catch (_: Exception) {
+                    null
+                }
+                onResult(notices)
+            }
+        }
+        try {
+            awaitCancellation()
+        } finally {
+            listener.remove()
+        }
+    }
+
+    suspend fun markNotificationRead(uid: String, sourceId: String) {
+        check(authenticatedUid() == uid)
+        val ref = notifications(uid).document("prescription_$sourceId")
+        FirebaseFirestore.getInstance().runTransaction { transaction ->
+            check(authenticatedUid() == uid)
+            // Si otro dispositivo se adelantó, conservar su fecha.
+            if (transaction.get(ref).notice().unread) {
+                transaction.update(ref, "readAt", FieldValue.serverTimestamp())
+            }
+        }.await()
     }
 
     // El paciente no elige ficha. En enfermería las reglas comprueban la asignación al leer.

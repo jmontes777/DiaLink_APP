@@ -30,6 +30,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click as touchClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -46,6 +47,9 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.dialinkapp.data.IncidentSource
 import com.example.dialinkapp.data.Publication
+import com.example.dialinkapp.data.PrescriptionNotice
+import com.example.dialinkapp.screens.patient.NotificationsScreen
+import com.example.dialinkapp.screens.patient.NotificationsViewModel
 import com.example.dialinkapp.navigation.AppNavigation
 import com.example.dialinkapp.repository.FirestoreRepo
 import com.example.dialinkapp.screens.nurse.dateTime
@@ -1201,6 +1205,39 @@ class AndroidPersistenceTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
+    fun notificationPages() {
+        val page = List(21) { PrescriptionNotice("v$it", 21000L - it * 1000L, it == 20, it == 20) }
+        var fail = true
+        val model = compose.runOnUiThread {
+            NotificationsViewModel("patient", listen = { _, pending, limit, receive ->
+                receive(if (fail) null else page.filter { !pending || it.unread }.take(limit))
+            }).also { it.showInbox() }
+        }
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
+                AppTheme { NotificationsScreen(model, {}, {}) }
+            }
+        }
+        fun scroll(label: String) {
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+            compose.onNodeWithText(label).assertIsDisplayed()
+        }
+        waitFor("No se han podido comprobar los avisos")
+        compose.runOnIdle { fail = false }
+        scroll("Reintentar")
+        compose.onNodeWithText("Reintentar").performClick()
+        scroll("Cargar más")
+        compose.onNodeWithText("Cargar más").assertHeightIsAtLeast(56.dp).performClick()
+        scroll("Nueva pauta disponible")
+        scroll("Solo pendientes")
+        compose.onNodeWithText("Solo pendientes").performClick()
+        scroll("Pendiente")
+        compose.onNodeWithText("Leído").assertDoesNotExist()
+        compose.runOnIdle { model.stop() }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
     fun readPrescriptionJourney() = withLocalFirebase { auth, db ->
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
@@ -1268,8 +1305,50 @@ class AndroidPersistenceTest {
         waitFor("Tipo de solución: Solución B")
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         waitFor("Panel de Paciente")
+        fun openBell(label: String) {
+            compose.waitUntil(30_000) {
+                compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription(label).assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp).performClick()
+            waitFor("Solo pendientes")
+        }
+        val notices = db.collection("users/${checkNotNull(auth.currentUser).uid}/notifications")
+            .whereEqualTo("patientId", "patient001")
+        fun pendingCount() = runBlocking {
+            notices.get(Source.SERVER).await().documents.count { it.getTimestamp("readAt") == null }
+        }
+        openBell("Avisos sin leer")
+        waitFor("Pendiente")
+        check(pendingCount() == 3)
+        shot("14-avisos")
+        compose.onNodeWithText("Solo pendientes").performClick()
+        waitFor("Se ha actualizado tu pauta")
+        val firstAction = hasText("Ver pauta vigente") and hasAnySibling(hasText("Nueva pauta disponible"))
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(firstAction)
+        compose.onNode(firstAction).assertIsDisplayed().assertHeightIsAtLeast(56.dp).performClick()
+        waitFor("Hay una pauta posterior")
+        checkCurrent()
+        shot("15-pauta-posterior")
+        compose.waitUntil(30_000) { pendingCount() == 2 }
+        val read = runBlocking { notices.get(Source.SERVER).await().documents.single { it.getTimestamp("readAt") != null } }
+        check(read.getString("type") == "PRESCRIPTION_CREATED")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Solo pendientes")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Solo pendientes"))
+        compose.onNodeWithText("Solo pendientes").performClick()
+        waitFor("Se ha actualizado tu pauta")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Leído"))
+        shot("16-leido")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Panel de Paciente")
         logout()
         login("otherEmail")
+        openBell("Avisos")
+        waitFor("No tienes avisos.")
+        compose.onNodeWithText("Pendiente").assertDoesNotExist()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Panel de Paciente")
         select("Ver prescripción")
         waitFor("Tu prescripción todavía")
         readOnly()

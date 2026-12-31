@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material3.OutlinedButton
@@ -94,12 +95,22 @@ internal fun CurrentPrescription(
     uid: String,
     modifier: Modifier = Modifier,
     patient: AssignedPatient? = null,
+    notifications: NotificationsViewModel? = null,
     onAskNurse: (() -> Unit)? = null
 ) {
     val model = currentPrescriptionModel(uid, patient)
     val state = model.state.observeAsState(CurrentPrescriptionState.Loading).value
+    val opened = notifications?.opened?.observeAsState()?.value
+    val current = (state as? CurrentPrescriptionState.Loaded)?.prescription
+    LaunchedEffect(state, notifications) {
+        if (opened != null) notifications.prescriptionLoaded(state)
+    }
     PrescriptionContent(
-        prescription = (state as? CurrentPrescriptionState.Loaded)?.prescription?.toInfo(),
+        prescription = current?.toInfo(),
+        replaced = opened != null && current != null && opened.notice.sourceId != current.versionId,
+        onRetryRead = if (opened?.failed == true) {
+            { notifications.prescriptionLoaded(state) }
+        } else null,
         onAskNurse = onAskNurse,
         modifier = modifier,
         patientName = patient?.let { "${it.name} ${it.surname} · ${it.id}" },
@@ -117,6 +128,8 @@ internal fun PrescriptionContent(
     patientName: String? = null,
     loading: Boolean = false,
     error: Boolean = false,
+    replaced: Boolean = false,
+    onRetryRead: (() -> Unit)? = null,
     onReload: () -> Unit
 ) {
     Column(
@@ -136,6 +149,13 @@ internal fun PrescriptionContent(
             if (patientName == null) NoPrescriptionMessage()
             else Text("Este paciente no tiene una pauta vigente.")
         } else {
+            if (replaced) Text("Hay una pauta posterior a la de este aviso. Estás viendo la vigente.")
+            if (onRetryRead != null) {
+                FormErrorText("No se ha podido marcar el aviso como leído.")
+                OutlinedButton(onClick = onRetryRead,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)
+                ) { Text("Reintentar marcado") }
+            }
             Text(prescription.effectiveDate, style = MaterialTheme.typography.bodyLarge)
             // Cabeceras en contenedores del tema con texto blanco: contraste aproximado de 5,2:1
             PrescriptionSection(

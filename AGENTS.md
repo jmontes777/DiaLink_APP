@@ -236,7 +236,13 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 
 - [T-18.5.4](T-18.5.4.md) añade a la transacción de publicación el aviso `users/{uid}/notifications/prescription_{versionId}`. Usar el UUID v4 de la publicación y el UID de la ficha activada. La vigente, la versión y el aviso se confirman juntos. El reintento de una versión idéntica no escribe ni reconstruye avisos anteriores.
 - Guardar solo `type` (PRESCRIPTION_CREATED o PRESCRIPTION_UPDATED), `patientId`, `sourceId`, `createdAt` del servidor y `readAt` nulo. Solo el paciente activo vinculado consulta su ruta filtrando por patientId y puede pasar readAt una vez a la hora del servidor. Sin borrados, texto libre ni permisos para otros eventos.
-- Probar las reglas locales con `npm.cmd test` en demo-dialink. No se han publicado. La interfaz y las escuchas siguen pendientes.
+- Probar las reglas locales con `npm.cmd test` en demo-dialink. No se han publicado.
+
+### Bandeja de avisos del paciente (T-18.5.5)
+
+- [T-18.5.5](T-18.5.5.md) añade la campana de Inicio sin contador. Escuchar un pendiente de la ficha vinculada mientras la sesión está en primer plano. Solo en la bandeja, consultar los últimos 20 por fecha descendente y ampliar de 20 en 20. El filtro «Solo pendientes» reinicia el límite. Índices locales en `firestore.indexes.json`.
+- Abrir la vigente sin pasar ficha ni versión a la ruta. Marcar solo el aviso pulsado tras obtener una pauta del servidor. Si es posterior, indicarlo. Reintentar el marcado sin ocultar el tratamiento. Al salir de la sesión o pasar a segundo plano, cancelar las escuchas y limpiar la selección y los resultados.
+- En T-18.5.6 usar el modo `DIALINK_PRESCRIPTION_ONLY` de T-18.3. Incluye la ampliación de `readPrescriptionJourney` y `notificationPages` al 200 %. Pendiente de ejecución y revisión visual.
 
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.

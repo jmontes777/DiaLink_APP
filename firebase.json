@@ -4,7 +4,8 @@
     "ignore": ["node_modules", ".env*", ".secret*", "*.pem", "*-firebase-adminsdk-*.json"]
   },
   "firestore": {
-    "rules": "firestore.rules"
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
   },
   "emulators": {
     "functions": {

@@ -28,7 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,7 +78,10 @@ private fun useSingleColumn(): Boolean =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomePatient(navController: NavHostController, onSignOut: () -> Unit, savedState: SavedStateHandle) {
+internal fun HomePatient(
+    navController: NavHostController, onSignOut: () -> Unit, savedState: SavedStateHandle,
+    bell: Bell = Bell.LOADING
+) {
     val exchangeSaved by savedState.getLiveData(EXCHANGE_SAVED, false).observeAsState(false)
     fun openOption(route: String) {
         if (navController.currentDestination?.route != PATIENT_HOME_ROUTE) return
@@ -88,9 +91,14 @@ fun HomePatient(navController: NavHostController, onSignOut: () -> Unit, savedSt
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Row(
+                    Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                        .padding(start = Dimensions.screenPadding, end = Dimensions.spacingExtraSmall)
+                        .heightIn(min = Dimensions.textFieldHeight),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f).padding(vertical = Dimensions.spacingSmall)) {
                         if (!useSingleColumn()) {
                             Text(
                                 text = "¡Hola!",
@@ -104,8 +112,7 @@ fun HomePatient(navController: NavHostController, onSignOut: () -> Unit, savedSt
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                },
-                actions = {
+                    NotificationBell(bell) { openOption(NOTIFICATIONS_ROUTE) }
                     IconButton(
                         onClick = { openOption(PATIENT_CHAT_ROUTE) },
                         modifier = Modifier.size(Dimensions.minTouchTarget)
@@ -121,12 +128,8 @@ fun HomePatient(navController: NavHostController, onSignOut: () -> Unit, savedSt
                             contentDescription = "Cerrar sesión"
                         )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
+                }
+            }
         },
         bottomBar = {
             PatientBottomBar(navController, PATIENT_HOME_ROUTE, onNavigate = ::openOption)

@@ -5,8 +5,15 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.example.dialinkapp.screens.patient.Bell
+import com.example.dialinkapp.screens.patient.NOTIFICATIONS_ROUTE
+import com.example.dialinkapp.screens.patient.NotificationsScreen
+import com.example.dialinkapp.screens.patient.NotificationsViewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -81,6 +88,16 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
     // Al cambiar de sesión o rol se crea otro controlador y se descarta la pila anterior.
     key(session?.uid, role) {
         val navController = rememberNavController()
+        val notifications = if (role == UserRole.PATIENT) {
+            val model = viewModel<NotificationsViewModel>(key = "notifications/${session.uid}") {
+                NotificationsViewModel(session.uid)
+            }
+            LifecycleStartEffect(model) {
+                model.start()
+                onStopOrDispose { model.stop() }
+            }
+            model
+        } else null
         // Las pantallas de enfermería comparten el listado de la sesión.
         val nurseModel = if (role == UserRole.NURSE) {
             val model = viewModel<NurseViewModel>()
@@ -114,8 +131,21 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                     }
                 }
                 UserRole.PATIENT -> {
+                    val notices = checkNotNull(notifications)
                     composable(PATIENT_HOME_ROUTE) { entry ->
-                        HomePatient(navController, authViewModel::signOut, entry.savedStateHandle)
+                        HomePatient(navController, authViewModel::signOut, entry.savedStateHandle,
+                            notices.bell.observeAsState(Bell.LOADING).value)
+                    }
+                    composable(NOTIFICATIONS_ROUTE) { entry ->
+                        LifecycleResumeEffect(notices) {
+                            notices.showInbox()
+                            onPauseOrDispose { notices.hideInbox() }
+                        }
+                        NotificationsScreen(notices, onBack = { navController.popBackStack() }) {
+                            if (navController.currentBackStackEntry == entry && notices.select(it)) {
+                                navController.navigate("Prescription") { launchSingleTop = true }
+                            }
+                        }
                     }
                     composable("RecordVitalSigns") { RecordVitalSignsScreen(navController) }
                     composable(
@@ -133,9 +163,12 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                             onReloadPrescription = model::load
                         )
                     }
-                    composable("Prescription") {
+                    composable("Prescription") { entry ->
+                        val fromInbox = remember(entry) {
+                            navController.previousBackStackEntry?.destination?.route == NOTIFICATIONS_ROUTE
+                        }
                         PrescriptionScreen(onBack = { navController.popBackStack() }) { modifier ->
-                            CurrentPrescription(session.uid, modifier) {
+                            CurrentPrescription(session.uid, modifier, notifications = notices.takeIf { fromInbox }) {
                                 navController.navigate(PATIENT_CHAT_ROUTE) { launchSingleTop = true }
                             }
                         }

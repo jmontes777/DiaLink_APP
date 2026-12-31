@@ -286,7 +286,7 @@ try {
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
   const journeys = firebaseOnly ? [] : activationOnly ? ['activationJourney', 'registerDoctor', 'registerNurse']
     : liquidOnly ? ['patientJourney', 'liquidJourney']
-    : prescriptionOnly ? ['prescriptionJourney', 'readPrescriptionJourney']
+    : prescriptionOnly ? ['prescriptionJourney', 'readPrescriptionJourney', 'notificationPages']
     : admissionOnly ? ['admissionJourney'] : doctorOnly ? ['doctorJourney'] : historyOnly ? ['historyJourney']
     : recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
   let originalRecords;
