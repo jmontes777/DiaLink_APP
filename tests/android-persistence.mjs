@@ -20,12 +20,13 @@ assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080');
 const firebaseOnly = process.argv.includes('--firebase-only');
 const doctorOnly = process.env.DIALINK_DOCTOR_ONLY === '1';
 const prescriptionOnly = process.env.DIALINK_PRESCRIPTION_ONLY === '1';
+const liquidOnly = process.env.DIALINK_LIQUID_ONLY === '1';
 const admissionOnly = process.env.DIALINK_ADMISSION_ONLY === '1';
 const activationOnly = process.env.DIALINK_ACTIVATION_ONLY === '1';
 assert.ok(!firebaseOnly || doctorOnly);
 const adb = (...args) => {
   const result = spawnSync(process.env.DIALINK_ADB, ['-s', 'emulator-5584', ...args],
-    { encoding: 'utf8', timeout: activationOnly ? 420000 : 240000 });
+    { encoding: 'utf8', timeout: activationOnly || liquidOnly ? 420000 : 240000 });
   assert.equal(result.status, 0, 'Fallo en ADB durante la prueba local');
   return result.stdout;
 };
@@ -103,7 +104,7 @@ const inactiveNurse = await account();
 const recordsOnly = process.env.DIALINK_RECORDS_ONLY === '1';
 // M-01: modo independiente para el historial del paciente (solo lectura).
 const historyOnly = process.env.DIALINK_HISTORY_ONLY === '1';
-assert.ok([recordsOnly, historyOnly, doctorOnly, prescriptionOnly, admissionOnly, activationOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
+assert.ok([recordsOnly, historyOnly, doctorOnly, prescriptionOnly, liquidOnly, admissionOnly, activationOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
 const secondDoctor = doctorOnly ? await account() : null;
 const doctorApp = doctorOnly ? initializeApp({ projectId, apiKey: 'demo-dialink-only' }, 'doctor-test') : null;
 const env = await initializeTestEnvironment({ projectId, firestore: { host: '127.0.0.1', port: 8080 } });
@@ -284,10 +285,32 @@ try {
 
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
   const journeys = firebaseOnly ? [] : activationOnly ? ['activationJourney', 'registerDoctor', 'registerNurse']
+    : liquidOnly ? ['patientJourney', 'liquidJourney']
     : prescriptionOnly ? ['prescriptionJourney', 'readPrescriptionJourney']
     : admissionOnly ? ['admissionJourney'] : doctorOnly ? ['doctorJourney'] : historyOnly ? ['historyJourney']
     : recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
+  let originalRecords;
   for (const journey of journeys) {
+    if (journey === 'liquidJourney') {
+      originalRecords = await snapshot();
+      const old = Object.values(originalRecords).filter(item => item.exchangeNumber);
+      assert.equal(old.length, 1);
+      assert.equal(old[0].prescriptionVersionId, undefined);
+      // Sembrar una publicación anterior a la medianoche elegida en el formulario.
+      await env.withSecurityRulesDisabled(async context => {
+        const db = context.firestore();
+        const batch = writeBatch(db);
+        const first = {
+          versionId: 'five', previousVersionId: null, createdBy: doctor.uid,
+          effectiveAt: Timestamp.fromMillis(Date.now() - 172800000), exchangesPerDay: 5,
+          infusionVolumeMl: 1500, solutionType: 'Solución de prueba', dwellHours: 2,
+        };
+        for (const path of ['prescriptions/current', 'prescriptionVersions/five']) {
+          batch.set(doc(db, 'patients/patient001/' + path), first);
+        }
+        await batch.commit();
+      });
+    }
     console.log(`Ejecutando ${journey} en demo-dialink`);
     const args = ['shell', 'am', 'instrument', '-w', '-e', 'class',
       `com.example.dialinkapp.AndroidPersistenceTest#${journey}`, '-e', 'email', patient.email,
@@ -297,7 +320,7 @@ try {
       '-e', 'inactiveEmail', inactiveNurse.email, '-e', 'otherEmail', other.email];
     const result = activationOnly ? await runActivation(journey, args) : adb(...args, '-e', 'password', password,
       'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
-    if (admissionOnly || activationOnly || prescriptionOnly) {
+    if (admissionOnly || activationOnly || prescriptionOnly || liquidOnly) {
       // Evitar volcados del árbol de Compose con campos o códigos.
       console.log(result.split('\n').filter(line => /AndroidPersistenceTest\.kt:\d+|OK \(1 test\)/.test(line)).join('\n'));
     } else console.log(result.replaceAll(password, '[oculto]').replace(/[\w-]+@example\.invalid/g, '[ficticio]'));
@@ -336,6 +359,31 @@ try {
         'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
       console.log(panel);
       assert.match(panel, /OK \(2 tests\)/);
+    }
+  } else if (liquidOnly) {
+    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/liquid', resolve('.cache'));
+    const after = await snapshot();
+    for (const [path, original] of Object.entries(originalRecords)) {
+      assert.deepEqual(after[path], original);
+      delete after[path];
+    }
+    assert.equal(Object.keys(after).length, 2);
+    const takes = Object.values(after).sort((a, b) => a.exchangeNumber - b.exchangeNumber);
+    assert.deepEqual(takes.map(t => [t.exchangeNumber, t.prescriptionVersionId, t.drainedVolumeMl]),
+      [[5, 'five', 321.5], [7, undefined, 456]]);
+    for (const take of takes) {
+      assert.equal(take.patientUid, patient.uid);
+      assert.equal(take.patientId, 'patient001');
+      assert.equal(take.dailyRecordId, Object.values(originalRecords).find(t => t.exchangeNumber).dailyRecordId);
+      assert.equal(take.appearance, 'CLOUDY');
+      assert.ok(take.endedAt.isEqual(take.startedAt));
+    }
+    console.log('Tomas con y sin versión e historial previo verificados. Capturas en .cache/liquid.');
+    for (const [name, count] of [['PatientFormsTest', 4], ['PatientAccessibilityTest', 3]]) {
+      const report = adb('shell', 'am', 'instrument', '-w', '-e', 'class', 'com.example.dialinkapp.' + name,
+        'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
+      console.log(name, report.split('\n').filter(line => /Test\.kt:\d+|OK \(/.test(line)).join('\n'));
+      assert.ok(report.includes('OK (' + count + ' tests)'), 'Fallo en ' + name);
     }
   } else if (prescriptionOnly) {
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/prescription', resolve('.cache'));

@@ -2,6 +2,9 @@ package com.example.dialinkapp
 
 import androidx.arch.core.executor.ArchTaskExecutor
 import com.example.dialinkapp.data.DailyRecordOption
+import com.example.dialinkapp.data.Prescription
+import com.example.dialinkapp.data.PrescriptionForm
+import com.example.dialinkapp.repository.ExchangePrescriptionChanged
 import com.example.dialinkapp.screens.patient.RecordListState
 import androidx.arch.core.executor.TaskExecutor
 import com.example.dialinkapp.screens.patient.DailyRecordData
@@ -163,8 +166,55 @@ class PatientRecordSaveTest {
         assertTrue(model.errors.value?.interval != null)
         model.save(1, "1", LiquidAppearance.CLEAR, "first", 3L, 2L)
         assertTrue(model.errors.value?.interval != null)
-        model.save(4, "1", LiquidAppearance.CLEAR, "first", 1L, 2L)
+        model.save(0, "1", LiquidAppearance.CLEAR, "first", 1L, 2L)
         assertEquals(0, calls)
+    }
+
+    private val current = Prescription("v2", "v1", "doctor", 120_000L,
+        PrescriptionForm("5", "1500", "Ejemplo", "2"))
+
+    @Test
+    fun applicablePrescriptionUsesStartAndNeverFillsDrainedVolume() {
+        val saved = mutableListOf<ExchangeData>()
+        val model = RecordLiquidViewModel(testScope, { options }) { saved += it }
+        fun submit(number: Long?, amount: String) =
+            model.save(number, amount, LiquidAppearance.CLEAR, "first", 120_000L, 180_000L, current)
+        submit(null, "123")
+        submit(6, "123")
+        submit(5, "")
+        assertTrue(saved.isEmpty())
+        submit(5, "123,5")
+        assertEquals("v2", saved.single().prescriptionVersionId)
+        assertEquals(123.5, saved.single().drainedVolumeMl, 0.0)
+    }
+
+    @Test
+    fun unknownPrescriptionDoesNotLimitOrLinkEarlierStartEvenIfEndIsLater() {
+        for (version in listOf(null, current, current.copy(hasSubMillisecondPrecision = true))) {
+            val saved = mutableListOf<ExchangeData>()
+            val model = RecordLiquidViewModel(testScope, { options }) { saved += it }
+            val start = if (version?.hasSubMillisecondPrecision == true) 120_000L else 60_000L
+            model.save(7, "12", LiquidAppearance.CLEAR, "first", start, 180_000L, version)
+            assertEquals(null, saved.single().prescriptionVersionId)
+            assertEquals(7L, saved.single().exchangeNumber)
+        }
+        assertEquals(null, current.applicableAt(180_000L, now = 150_000L))
+    }
+
+    @Test
+    fun changedPrescriptionRequiresReviewBeforeRetry() {
+        val attempts = mutableListOf<ExchangeData>()
+        val model = RecordLiquidViewModel(testScope, { options }) {
+            attempts += it
+            if (attempts.size == 1) throw ExchangePrescriptionChanged()
+        }
+        fun submit(version: Prescription) =
+            model.save(5, "321", LiquidAppearance.CLEAR, "first", 120_000L, 180_000L, version)
+        submit(current)
+        assertTrue(model.saveState.value is SaveState.Error)
+        submit(current.copy(versionId = "v3", effectiveAtMillis = 130_000L))
+        assertEquals(listOf("v2", null), attempts.map { it.prescriptionVersionId })
+        assertTrue(model.saveState.value is SaveState.Saved)
     }
 
     @Test

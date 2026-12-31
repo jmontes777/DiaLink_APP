@@ -56,6 +56,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.MemoryCacheSettings
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.runBlocking
@@ -405,8 +406,8 @@ class AndroidPersistenceTest {
                 click("Hora de $label · Seleccionar hora")
                 compose.onNodeWithText("Aceptar").performClick()
             }
-            click("Toma")
-            compose.onNodeWithText("Toma 1").performClick()
+            waitFor("No hay pauta vigente")
+            compose.onNodeWithText("Toma").performScrollTo().performTextInput("1")
             compose.onNodeWithText("Volumen").performScrollTo().performTextInput("100,5")
             click("Aspecto")
             compose.onNodeWithText("Claro").performClick()
@@ -475,6 +476,150 @@ class AndroidPersistenceTest {
                 }
             }
         }
+    }
+
+    // Segunda sesión aislada en el emulador para publicar mientras el paciente sigue escribiendo.
+    private fun replacePrescription() = runBlocking {
+        val args = InstrumentationRegistry.getArguments()
+        val app = FirebaseApp.initializeApp(compose.activity.applicationContext,
+            FirebaseApp.getInstance().options, "local-doctor")
+        val auth = FirebaseAuth.getInstance(app)
+        auth.useEmulator("10.0.2.2", 9099)
+        val db = FirebaseFirestore.getInstance(app)
+        db.firestoreSettings = FirebaseFirestoreSettings.Builder()
+            .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build()).build()
+        db.useEmulator("10.0.2.2", 8080)
+        try {
+            auth.signInWithEmailAndPassword(checkNotNull(args.getString("doctorEmail")),
+                checkNotNull(args.getString("password"))).await()
+            val patient = db.document("patients/patient001")
+            val current = patient.collection("prescriptions").document("current")
+            val data = checkNotNull(current.get(Source.SERVER).await().data) + mapOf(
+                "versionId" to "two", "previousVersionId" to "five", "exchangesPerDay" to 2L,
+                "effectiveAt" to FieldValue.serverTimestamp()
+            )
+            db.batch().set(current, data)
+                .set(patient.collection("prescriptionVersions").document("two"), data).commit().await()
+        } finally {
+            auth.signOut()
+            db.terminate().await()
+            app.delete()
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun liquidJourney() = withLocalFirebase { _, db ->
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
+                AppTheme { AppNavigation() }
+            }
+        }
+        val args = InstrumentationRegistry.getArguments()
+        waitFor("Iniciar sesión")
+        val fields = compose.onAllNodes(hasSetTextAction())
+        fields[0].performTextReplacement(checkNotNull(args.getString("email")))
+        fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+        click("Entrar")
+        waitFor("Panel de Paciente")
+        val repo = FirestoreRepo()
+        val daily = runBlocking {
+            expectDenied { db.document("patients/patient001/prescriptionVersions/five").get(Source.SERVER).await() }
+            expectDenied { db.document("patients/patient002/prescriptions/current").get(Source.SERVER).await() }
+            repo.loadDailyRecords().single()
+        }
+        fun shot(name: String) {
+            // Esperar al dibujo de la pantalla antes de capturar la ventana o el desplegable.
+            InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(350, 5000)
+            captureDevice("$name-200", "liquid")
+        }
+        fun show(label: String) = compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+        fun open(amount: String) {
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Registrar líquido"))
+            compose.onNodeWithText("Registrar líquido").performClick()
+            waitFor("Fecha de constantes")
+            click("Fecha de constantes · Seleccionar fecha")
+            compose.onNodeWithText("Hoy").performClick()
+            click("Fecha y hora")
+            compose.onNodeWithText(" · 1", substring = true).performClick()
+            waitFor("Intercambios diarios: 5")
+            for (label in listOf("inicio", "fin")) {
+                click("Fecha de $label · Seleccionar fecha")
+                compose.onNodeWithText("Hoy").performClick()
+                click("Hora de $label · Seleccionar hora")
+                compose.onNodeWithText("Aceptar").performClick()
+            }
+            show("Consultar pauta vigente").assertHeightIsAtLeast(48.dp)
+            shot("01-vigente")
+            compose.onNodeWithText("Toma 1").assertDoesNotExist()
+            click("Toma")
+            compose.onNodeWithText("Toma 6").assertDoesNotExist()
+            show("Toma 5")
+            shot("02-selector")
+            compose.onNodeWithText("Toma 5").performClick()
+            show("Volumen").assert(hasText("")).performTextInput(amount)
+            click("Aspecto")
+            compose.onNodeWithText("Turbio").performClick()
+        }
+        open("321,5")
+        click("Consultar pauta vigente")
+        waitFor("Volumen de infusión por intercambio: 1500 mL")
+        show("Volumen de infusión por intercambio: 1500 mL")
+        shot("03-consulta")
+        runBlocking { db.disableNetwork().await() }
+        compose.onNodeWithContentDescription("Volver").performClick()
+        waitFor("Reintentar consulta")
+        compose.onNodeWithText("Intercambios diarios: 5").assertDoesNotExist()
+        show("321,5")
+        show("Reintentar consulta")
+        shot("08-sin-red")
+        runBlocking { db.enableNetwork().await() }
+        click("Reintentar consulta")
+        waitFor("Intercambios diarios: 5")
+        show("Toma 5")
+        show("321,5")
+        show("Turbio")
+        shot("04-borrador")
+        click("Guardar intercambio")
+        waitFor("Intercambio guardado.")
+        val first = runBlocking { repo.loadPatientExchanges(daily.id).single { it.exchangeNumber == 5L } }
+        open("456")
+        replacePrescription()
+        click("Guardar intercambio")
+        waitFor("Ha cambiado la pauta aplicable")
+        show("Reintentar")
+        shot("05-cambio")
+        show("Intercambios diarios: 2")
+        show("No se puede confirmar la pauta para ese inicio. Indica la toma manualmente.")
+        shot("06-anterior")
+        show("456")
+        show("Turbio")
+        show("Toma").assert(hasText("5")).performTextReplacement("7")
+        click("Guardar intercambio")
+        waitFor("Intercambio guardado.")
+        runBlocking {
+            // Una respuesta perdida se reconoce incluso cuando la versión ya es histórica.
+            repo.saveExchange(first.id, daily.id, first.startedAtMillis, first.endedAtMillis,
+                5, 321.5, "CLOUDY", "five")
+            check(repo.loadPatientExchanges(daily.id).size == 3)
+        }
+        compose.onNodeWithText("Historial").performClick()
+        fun findItem(text: String) {
+            compose.waitUntil(30_000) {
+                runCatching {
+                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text))
+                }.isSuccess
+            }
+        }
+        findItem("Peso: 72,5 kg")
+        compose.onNodeWithText("Peso: 72,5 kg").performClick()
+        findItem("Tomas de líquido")
+        for (number in listOf(1, 5, 7)) {
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Toma $number"))
+        }
+        findItem("Volumen drenado: 321,5 ml")
+        findItem("Toma 5")
+        shot("07-historial")
     }
 
     @Test

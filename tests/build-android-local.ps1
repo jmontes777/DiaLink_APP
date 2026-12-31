@@ -9,6 +9,11 @@ Copy-Item -LiteralPath 'app\build.gradle.kts' -Destination "$dir\app"
 Copy-Item -LiteralPath 'app\src\main' -Destination "$dir\app\src" -Recurse
 New-Item -ItemType Directory -Path "$dir\app\src\androidTest\java" | Out-Null
 Copy-Item -LiteralPath 'tests\AndroidPersistenceTest.kt' -Destination "$dir\app\src\androidTest\java"
+if ($env:DIALINK_LIQUID_ONLY -eq '1') {
+    foreach ($test in 'PatientAccessibilityTest.kt','PatientFormsTest.kt') {
+        Copy-Item -LiteralPath "app\src\androidTest\java\com\example\dialinkapp\$test" -Destination "$dir\app\src\androidTest\java"
+    }
+}
 if ($env:DIALINK_DOCTOR_ONLY -eq '1') {
     Copy-Item -LiteralPath 'app\src\androidTest\java\com\example\dialinkapp\DoctorPanelTest.kt' -Destination "$dir\app\src\androidTest\java"
 }

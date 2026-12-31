@@ -42,6 +42,7 @@ import com.example.dialinkapp.screens.patient.HomePatient
 import com.example.dialinkapp.screens.patient.PrescriptionScreen
 import com.example.dialinkapp.screens.patient.PrescriptionContent
 import com.example.dialinkapp.screens.patient.RecordLiquidScreen
+import com.example.dialinkapp.screens.patient.CurrentPrescriptionState
 import com.example.dialinkapp.screens.patient.RecordLiquidViewModel
 import com.example.dialinkapp.screens.patient.RecordVitalSignsScreen
 import com.example.dialinkapp.screens.patient.RecordVitalSignsViewModel
@@ -73,7 +74,7 @@ class PatientAccessibilityTest {
                                 RecordLiquidViewModel(loadRecords = {
                                     listOf(DailyRecordOption("sample", 1797498000000L))
                                 }) {}
-                            })
+                            }, CurrentPrescriptionState.Loaded(null), {})
                         }
                     }
                 }
@@ -102,6 +103,8 @@ class PatientAccessibilityTest {
                 val control = if (form == "vitals") "Regular" else "Hora de fin · Seleccionar hora"
                 compose.onNodeWithText(control).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                 if (form == "liquid") {
+                    compose.onNodeWithText("Consultar pauta vigente").performScrollTo()
+                        .assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                     compose.onNodeWithText("Fecha y hora:", substring = true).performScrollTo().assertIsDisplayed()
                     compose.onNodeWithText(control).performScrollTo().performClick()
                     compose.onNodeWithText("Aceptar").assertIsDisplayed().performClick()

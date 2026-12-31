@@ -5,6 +5,8 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.dialinkapp.data.DailyRecordOption
+import com.example.dialinkapp.data.Prescription
+import com.example.dialinkapp.repository.ExchangePrescriptionChanged
 import com.example.dialinkapp.repository.FirestoreRepo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -19,9 +21,6 @@ enum class LiquidAppearance(val label: String) {
     CLOUDY("Turbio"),
     HEMATIC("Hemático")
 }
-
-// Selección provisional hasta acordar su relación con la prescripción.
-val EXCHANGE_NUMBERS = listOf(1, 2, 3)
 
 // Mensajes de error por campo; null significa que el campo es correcto
 data class LiquidErrors(
@@ -38,13 +37,14 @@ data class LiquidErrors(
 
 // Datos ya validados de un intercambio (IRQ-0003)
 data class ExchangeData(
-    val exchangeNumber: Int,
+    val exchangeNumber: Long,
     val drainedVolumeMl: Double,
     val appearance: LiquidAppearance,
     val dailyRecordId: String,
     val startedAtMillis: Long,
     val endedAtMillis: Long,
-    val id: String = UUID.randomUUID().toString()
+    val id: String = UUID.randomUUID().toString(),
+    val prescriptionVersionId: String? = null
 )
 
 sealed class RecordListState {
@@ -55,11 +55,16 @@ sealed class RecordListState {
 
 // Solo validación de formato: no se aplican umbrales clínicos sin requisitos validados
 fun validateLiquid(
-    exchangeNumber: Int?,
+    exchangeNumber: Long?,
     amount: String,
-    appearance: LiquidAppearance?
+    appearance: LiquidAppearance?,
+    exchangesPerDay: Long? = null
 ): LiquidErrors = LiquidErrors(
-    exchangeNumber = if (exchangeNumber !in EXCHANGE_NUMBERS) "Selecciona el número de toma" else null,
+    exchangeNumber = when {
+        exchangeNumber == null || exchangeNumber <= 0 -> "Indica un número de toma entero mayor que cero."
+        exchangesPerDay != null && exchangeNumber > exchangesPerDay -> "Elige una toma del 1 al $exchangesPerDay."
+        else -> null
+    },
     amount = validateDecimalField(amount, "Introduce el volumen drenado"),
     appearance = if (appearance == null) "Selecciona el aspecto del líquido" else null
 )
@@ -78,7 +83,8 @@ class RecordLiquidViewModel internal constructor(
             endedAtMillis = exchange.endedAtMillis,
             exchangeNumber = exchange.exchangeNumber,
             drainedVolumeMl = exchange.drainedVolumeMl,
-            appearance = exchange.appearance.name
+            appearance = exchange.appearance.name,
+            prescriptionVersionId = exchange.prescriptionVersionId
         )
     })
 
@@ -110,16 +116,19 @@ class RecordLiquidViewModel internal constructor(
         }
     }
 
-    fun save(
-        exchangeNumber: Int?, amount: String, appearance: LiquidAppearance?,
-        dailyRecordId: String?, startedAtMillis: Long?, endedAtMillis: Long?
+    internal fun save(
+        exchangeNumber: Long?, amount: String, appearance: LiquidAppearance?,
+        dailyRecordId: String?, startedAtMillis: Long?, endedAtMillis: Long?,
+        current: Prescription? = null
     ) {
         // Evita envíos duplicados mientras hay un guardado en curso o ya terminado
         if (_saveState.value == SaveState.Saving || _saveState.value is SaveState.Saved) return
 
         val options = (_records.value as? RecordListState.Loaded)?.records.orEmpty()
         val record = options.find { it.id == dailyRecordId }
-        val result = validateLiquid(exchangeNumber, amount, appearance).copy(
+        val applicable = current?.applicableAt(startedAtMillis)
+        val limit = applicable?.treatment?.exchangesPerDay?.toLong()
+        val result = validateLiquid(exchangeNumber, amount, appearance, limit).copy(
             dailyRecord = if (record == null) "Selecciona un registro de constantes" else null,
             interval = when {
                 startedAtMillis == null || endedAtMillis == null -> "Selecciona fechas y horas de inicio y fin válidas"
@@ -141,7 +150,8 @@ class RecordLiquidViewModel internal constructor(
             endedAtMillis = endedAtMillis,
             exchangeNumber = exchangeNumber,
             drainedVolumeMl = parseDecimal(amount) ?: return,
-            appearance = appearance
+            appearance = appearance,
+            prescriptionVersionId = applicable?.versionId
         )
 
         pending = exchange
@@ -152,6 +162,11 @@ class RecordLiquidViewModel internal constructor(
                 _saveState.value = SaveState.Saved(exchange.id)
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: ExchangePrescriptionChanged) {
+                pending = null
+                _saveState.value = SaveState.Error(
+                    "Ha cambiado la pauta aplicable. Revisa el número de toma antes de reintentar."
+                )
             } catch (e: Exception) {
                 _saveState.value = SaveState.Error(SAVE_ERROR_MESSAGE)
             }
@@ -160,6 +175,7 @@ class RecordLiquidViewModel internal constructor(
 
     // Un guardado confirmado es definitivo para este formulario.
     fun onFormEdited() {
+        _errors.value = LiquidErrors()
         if (_saveState.value is SaveState.Error) {
             pending = null
             _saveState.value = SaveState.Idle

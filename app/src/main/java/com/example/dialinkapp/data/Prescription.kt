@@ -7,8 +7,16 @@ internal data class Prescription(
     val previousVersionId: String?,
     val createdBy: String,
     val effectiveAtMillis: Long,
-    val treatment: PrescriptionForm
-)
+    val treatment: PrescriptionForm,
+    val hasSubMillisecondPrecision: Boolean = false
+) {
+    // Un inicio expresado en milisegundos no debe adelantar la vigencia del servidor.
+    fun applicableAt(start: Long?, now: Long = System.currentTimeMillis()): Prescription? =
+        takeIf {
+            start != null && start <= now &&
+                (start > effectiveAtMillis || start == effectiveAtMillis && !hasSubMillisecondPrecision)
+        }
+}
 
 internal data class Publication(
     val versionId: String,

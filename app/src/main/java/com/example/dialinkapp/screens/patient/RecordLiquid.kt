@@ -26,20 +26,24 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import com.example.dialinkapp.data.DailyRecordOption
+import com.example.dialinkapp.data.Prescription
 import com.example.dialinkapp.ui.theme.AppTheme
 import com.example.dialinkapp.ui.theme.Dimensions
 
 @Composable
-fun RecordLiquidScreen(
+internal fun RecordLiquidScreen(
     navController: NavHostController,
     initialRecordId: String? = null,
-    viewModel: RecordLiquidViewModel = viewModel()
+    viewModel: RecordLiquidViewModel = viewModel(),
+    prescriptionState: CurrentPrescriptionState,
+    onReloadPrescription: () -> Unit
 ) {
     val records by viewModel.records.observeAsState(RecordListState.Loading)
     val errors by viewModel.errors.observeAsState(LiquidErrors())
     val saveState by viewModel.saveState.observeAsState(SaveState.Idle)
 
     LaunchedEffect(saveState) {
+        if (saveState is SaveState.Error) onReloadPrescription()
         if (saveState is SaveState.Saved) {
             val home = navController.previousBackStackEntry
             if (home?.destination?.route == PATIENT_HOME_ROUTE) {
@@ -68,6 +72,9 @@ fun RecordLiquidScreen(
                 }
             },
             errors = errors,
+            prescriptionState = prescriptionState,
+            onReloadPrescription = onReloadPrescription,
+            onPrescription = { navController.navigate("Prescription") { launchSingleTop = true } },
             saveState = saveState,
             onEdit = viewModel::onFormEdited,
             onSave = viewModel::save,
@@ -81,7 +88,7 @@ fun RecordLiquidScreen(
 
 // Registro de un intercambio de líquido peritoneal (FRQ-0003, IRQ-0003)
 @Composable
-fun RecordLiquidContent(
+internal fun RecordLiquidContent(
     records: RecordListState,
     initialRecordId: String?,
     onReload: () -> Unit,
@@ -89,10 +96,13 @@ fun RecordLiquidContent(
     errors: LiquidErrors,
     saveState: SaveState,
     onEdit: () -> Unit,
-    onSave: (Int?, String, LiquidAppearance?, String?, Long?, Long?) -> Unit,
+    onSave: (Long?, String, LiquidAppearance?, String?, Long?, Long?, Prescription?) -> Unit,
+    prescriptionState: CurrentPrescriptionState,
+    onReloadPrescription: () -> Unit,
+    onPrescription: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var exchangeNumber by rememberSaveable { mutableStateOf<Int?>(null) }
+    var numberText by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf("") }
     var appearance by rememberSaveable { mutableStateOf<LiquidAppearance?>(null) }
     // Mientras se guarda no se editan los campos
@@ -110,6 +120,7 @@ fun RecordLiquidContent(
         if (initialRecordId != null) {
             SaveConfirmation("Constantes guardadas. Puedes volver al inicio.")
         }
+        if (selectedId == null) FormAction("Consultar pauta vigente", editable, onPrescription)
         FormSectionTitle("Registro de constantes")
         when (records) {
             RecordListState.Loading -> {
@@ -181,20 +192,59 @@ fun RecordLiquidContent(
             onDay = { endDay = it; onEdit() }, onTime = { end = it; onEdit() })
         errors.interval?.let { FormErrorText(it) }
 
+        val startedAt = madridTime(startDay, start)
+        val current = (prescriptionState as? CurrentPrescriptionState.Loaded)?.prescription
+        val applicable = current?.applicableAt(startedAt)
+        val limit = applicable?.treatment?.exchangesPerDay?.toLong()
+        FormSectionTitle("Pauta vigente")
+        when (prescriptionState) {
+            CurrentPrescriptionState.Loading -> Text("Consultando la pauta…")
+            CurrentPrescriptionState.Error -> {
+                FormErrorText("No se ha podido consultar la pauta. Puedes indicar la toma manualmente.")
+                FormAction("Reintentar consulta", editable, onReloadPrescription)
+            }
+            is CurrentPrescriptionState.Loaded -> if (current == null) {
+                Text("No hay pauta vigente. Indica el número de toma.")
+            } else {
+                Text(effectiveDateLabel(current))
+                Text("Intercambios diarios: ${current.treatment.exchangesPerDay}")
+                if (startedAt == null) Text("Indica el inicio para comprobar si se aplica esta pauta.")
+                else if (applicable == null) {
+                    Text("No se puede confirmar la pauta para ese inicio. Indica la toma manualmente.")
+                }
+            }
+        }
+        FormAction("Consultar pauta vigente", editable, onPrescription)
+
+        val number = numberText.toLongOrNull()
         val submit = {
-            onSave(exchangeNumber, amount, appearance, selected.id,
-                madridTime(startDay, start), madridTime(endDay, end))
+            onSave(number, amount, appearance, selected.id, startedAt, madridTime(endDay, end), current)
         }
         FormSectionTitle("Número de toma")
-        FormDropdownField(
-            label = "Toma",
-            options = EXCHANGE_NUMBERS,
-            selected = exchangeNumber,
-            optionLabel = { "Toma $it" },
-            onSelect = { exchangeNumber = it; onEdit() },
-            error = errors.exchangeNumber,
-            enabled = editable
-        )
+        // Evitar construir menús enormes. La entrada por teclado admite el mismo rango.
+        if (limit != null && limit <= 50) {
+            FormDropdownField(
+                label = "Toma",
+                options = (1L..limit).toList(),
+                selected = number?.takeIf { it in 1L..limit },
+                optionLabel = { "Toma $it" },
+                onSelect = { numberText = it.toString(); onEdit() },
+                error = errors.exchangeNumber ?: if (numberText.isNotEmpty() &&
+                    (number == null || number !in 1L..limit)
+                ) "La toma introducida no está entre 1 y $limit. Elige otra." else null,
+                enabled = editable
+            )
+        } else {
+            if (limit != null) Text("Introduce una toma del 1 al $limit.")
+            FormTextField(
+                value = numberText,
+                onValueChange = { numberText = it; onEdit() },
+                label = "Toma",
+                error = errors.exchangeNumber,
+                keyboardType = KeyboardType.Number,
+                enabled = editable && prescriptionState != CurrentPrescriptionState.Loading
+            )
+        }
 
         FormSectionTitle("Volumen drenado")
         FormTextField(
@@ -219,8 +269,12 @@ fun RecordLiquidContent(
         )
 
         Spacer(modifier = Modifier.size(Dimensions.spacingSmall))
-        SaveRecordButton("Guardar intercambio", saveState, onClick = submit)
-        SaveStatusMessage(saveState = saveState, onRetry = submit)
+        if (prescriptionState == CurrentPrescriptionState.Loading) {
+            Text("Espera a que termine la consulta para guardar.")
+        } else {
+            SaveRecordButton("Guardar intercambio", saveState, onClick = submit)
+            SaveStatusMessage(saveState = saveState, onRetry = submit)
+        }
     }
 }
 
@@ -232,12 +286,15 @@ private fun RecordLiquidPreview() {
         RecordLiquidContent(
             records = RecordListState.Loaded(listOf(DailyRecordOption("preview", 0L))),
             initialRecordId = "preview",
+            prescriptionState = CurrentPrescriptionState.Loaded(null),
+            onReloadPrescription = {},
+            onPrescription = {},
             onRegisterVitals = {},
             onReload = {},
             errors = LiquidErrors(appearance = "Selecciona el aspecto del líquido"),
             saveState = SaveState.Idle,
             onEdit = {},
-            onSave = { _, _, _, _, _, _ -> }
+            onSave = { _, _, _, _, _, _, _ -> }
         )
     }
 }

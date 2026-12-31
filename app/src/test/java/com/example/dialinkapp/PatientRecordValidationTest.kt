@@ -76,12 +76,14 @@ class PatientRecordValidationTest {
 
     @Test
     fun exchangeOptionsMatchSelector() {
-        for (number in listOf(-1, 0, 4)) {
+        for (number in listOf(-1L, 0L)) {
             assertFalse(validateLiquid(number, "1", LiquidAppearance.CLEAR).isValid)
         }
-        for (number in 1..3) {
+        for (number in listOf(1L, 4L, 8L, Long.MAX_VALUE)) {
             assertTrue(validateLiquid(number, "1", LiquidAppearance.CLEAR).isValid)
         }
+        assertTrue(validateLiquid(5, "1", LiquidAppearance.CLEAR, 5).isValid)
+        assertFalse(validateLiquid(5, "1", LiquidAppearance.CLEAR, 2).isValid)
     }
 
     @Test

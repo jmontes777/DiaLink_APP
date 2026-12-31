@@ -219,6 +219,13 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - Consultar el servidor al entrar o volver a la pantalla y con «Actualizar». Descartar la pauta anterior durante la carga, ante error y al salir. Solo una lectura correcta sin documento indica ausencia. Mostrar fecha y hora de Madrid y omitir los textos opcionales vacíos. «Preguntar a enfermería» mantiene el acceso provisional del paciente.
 - El modo de integración de T-18.3 ejecuta primero `prescriptionJourney` y después `readPrescriptionJourney` al 200 % sobre las mismas publicaciones ficticias. Mantener el historial y la edición exclusivos de nefrología. Siguen pendientes los avisos y los ajustes desde incidencias.
 
+### Pauta y registro de líquidos (T-18.5.1)
+
+- [T-18.5.1](T-18.5.1.md) permite consultar la pauta vigente desde líquidos y volver con el formulario conservado. Usar el inicio del intercambio en Madrid para comparar con `effectiveAt`. La fecha de las constantes, el fin y la fecha de creación no determinan la pauta. Nunca rellenar el drenado con el volumen de infusión.
+- Si la vigente ya era efectiva al inicio y el intercambio ya empezó, ofrecer del 1 al número prescrito y guardar `prescriptionVersionId`. En otro caso permitir el número manual positivo sin inventar una versión. No seleccionar una toma por defecto. Mantener `dailyRecordId`, la revisión independiente y los documentos antiguos sin cambios. No consultar el historial como paciente.
+- Releer al volver y comprobar antes de crear. Si cambia la versión aplicable, conservar el borrador y revisar la toma. Reconocer primero un reintento ya guardado aunque haya cambiado la pauta. Las reglas locales comprueban la referencia opcional y el número según el inicio. No se han publicado.
+- Para probar, con Pixel_8 y los demás modos desactivados, usar `$env:DIALINK_LIQUID_ONLY = '1'`, ejecutar `npm.cmd run test:android` y retirar la variable con `Remove-Item Env:DIALINK_LIQUID_ONLY`. El recorrido usa Auth y Firestore de `demo-dialink` y guarda capturas en `.cache/liquid`. Ejecutar también `npm.cmd test` para las reglas.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.

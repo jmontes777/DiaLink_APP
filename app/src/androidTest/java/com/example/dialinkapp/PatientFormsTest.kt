@@ -26,6 +26,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.dialinkapp.data.DailyRecordOption
 import com.example.dialinkapp.screens.patient.DailyRecordData
 import com.example.dialinkapp.screens.patient.ExchangeData
+import com.example.dialinkapp.screens.patient.CurrentPrescriptionState
 import com.example.dialinkapp.screens.patient.HomePatient
 import com.example.dialinkapp.screens.patient.OrificeStatus
 import com.example.dialinkapp.screens.patient.PATIENT_HOME_ROUTE
@@ -71,7 +72,8 @@ class PatientFormsTest {
                                 daily.map { DailyRecordOption(it.id, it.recordedAtMillis) }
                             }, saveExchange = saveExchange)
                         }
-                        RecordLiquidScreen(nav, entry.arguments?.getString("dailyRecordId"), liquid)
+                        RecordLiquidScreen(nav, entry.arguments?.getString("dailyRecordId"), liquid,
+                            CurrentPrescriptionState.Loaded(null), {})
                     }
                 }
             }
@@ -82,10 +84,13 @@ class PatientFormsTest {
         compose.onNodeWithText(label).performScrollTo().performClick()
     }
 
-    // Ejecuta la acción del botón sin depender de su posición al cerrarse el teclado.
+    // El teclado y el diálogo de hora pueden cambiar el área visible tras el primer desplazamiento.
     private fun submit(label: String) {
-        compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertIsEnabled()
-            .performSemanticsAction(SemanticsActions.OnClick)
+        val button = compose.onNodeWithText(label)
+        compose.waitUntil(5_000) {
+            runCatching { button.performScrollTo().assertIsDisplayed().assertIsEnabled() }.isSuccess
+        }
+        button.assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun awaitText(label: String) {
@@ -121,8 +126,7 @@ class PatientFormsTest {
             click("Hora de $label · Seleccionar hora")
             compose.onNodeWithText("Aceptar").performClick()
         }
-        click("Toma")
-        compose.onNodeWithText("Toma 1").performClick()
+        compose.onNodeWithText("Toma").performScrollTo().performTextInput("1")
         compose.onNodeWithText("Volumen").performScrollTo().performTextInput("100,5")
         click("Aspecto")
         compose.onNodeWithText("Claro").performClick()
@@ -243,7 +247,7 @@ class PatientFormsTest {
         checkDateTime("inicio", firstExchange.startedAtMillis)
         checkDateTime("fin", firstExchange.endedAtMillis)
         compose.onNodeWithText("100,5").assertExists()
-        compose.onNodeWithText("Toma 1").assertExists()
+        compose.onNodeWithText("Toma").assertTextContains("1")
         compose.onNodeWithText("Claro").assertExists()
         submit("Reintentar")
         awaitText("Panel de Paciente")

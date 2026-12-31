@@ -68,14 +68,23 @@ service cloud.firestore {
       return daily.patientId == d.patientId && daily.patientUid == d.patientUid;
     }
 
+    // Solo la vigente puede acreditar el inicio sin consultar el historial del paciente.
+    function validExchangePrescription(d) {
+      let path = /databases/$(database)/documents/patients/$(d.patientId)/prescriptions/current;
+      let linked = 'prescriptionVersionId' in d;
+      return exists(path) && d.startedAt <= request.time && get(path).data.effectiveAt <= d.startedAt
+        ? d.exchangeNumber <= get(path).data.exchangesPerDay
+          && (!linked || d.prescriptionVersionId == get(path).data.versionId)
+        : !linked;
+    }
+
     function validExchange(d) {
       let required = ['patientUid', 'patientId', 'createdAt', 'dailyRecordId',
                       'startedAt', 'endedAt', 'exchangeNumber', 'drainedVolumeMl', 'appearance'];
-      return d.keys().hasAll(required) && d.keys().hasOnly(required)
+      return d.keys().hasAll(required) && d.keys().hasOnly(required.concat(['prescriptionVersionId']))
         && d.createdAt == request.time
         && d.startedAt is timestamp && d.endedAt is timestamp && d.endedAt >= d.startedAt
-        // Opciones provisionales hasta acordar la relación con la prescripción.
-        && d.exchangeNumber is int && d.exchangeNumber in [1, 2, 3]
+        && d.exchangeNumber is int && d.exchangeNumber > 0 && validExchangePrescription(d)
         && positiveNumber(d.drainedVolumeMl)
         && d.appearance in ['CLEAR', 'CLOUDY', 'HEMATIC']
         && validId(d.dailyRecordId) && samePatient(d);

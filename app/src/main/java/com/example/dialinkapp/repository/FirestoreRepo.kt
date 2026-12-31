@@ -51,6 +51,8 @@ internal enum class ActivationStatus { WAITING, VERIFIED, COMPLETED }
 
 internal class AdmissionError(val status: Int) : Exception()
 
+internal class ExchangePrescriptionChanged : Exception()
+
 internal class FirestoreRepo(private val doctorUid: String? = null) {
 
     // Solo el APK temporal usa este proyecto, esta clave ficticia y Firestore emulado.
@@ -302,21 +304,33 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
         dailyRecordId: String,
         startedAtMillis: Long,
         endedAtMillis: Long,
-        exchangeNumber: Int,
+        exchangeNumber: Long,
         drainedVolumeMl: Double,
-        appearance: String
+        appearance: String,
+        prescriptionVersionId: String? = null
     ) {
-        saveOnce("exchanges", id, mapOf(
+        val fields = mutableMapOf<String, Any>(
             "dailyRecordId" to dailyRecordId,
             "startedAt" to Timestamp(Date(startedAtMillis)),
             "endedAt" to Timestamp(Date(endedAtMillis)),
-            "exchangeNumber" to exchangeNumber.toLong(),
+            "exchangeNumber" to exchangeNumber,
             "drainedVolumeMl" to drainedVolumeMl,
             "appearance" to appearance
-        ))
+        )
+        if (prescriptionVersionId != null) fields["prescriptionVersionId"] = prescriptionVersionId
+        saveOnce("exchanges", id, fields) { owner ->
+            val patient = FirebaseFirestore.getInstance().collection("patients").document(owner.patientId)
+            val current = currentPrescription(patient, owner.uid)
+            if (current?.applicableAt(startedAtMillis)?.versionId != prescriptionVersionId) {
+                throw ExchangePrescriptionChanged()
+            }
+        }
     }
 
-    private suspend fun saveOnce(path: String, id: String, fields: Map<String, Any>) {
+    private suspend fun saveOnce(
+        path: String, id: String, fields: Map<String, Any>,
+        beforeCreate: suspend (Owner) -> Unit = {}
+    ) {
         val owner = verifiedOwner()
         val collection = FirebaseFirestore.getInstance().collection(path)
         val data = fields + mapOf("patientUid" to owner.uid, "patientId" to owner.patientId)
@@ -334,6 +348,9 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
             return
         }
 
+        // Un reintento ya confirmado conserva su versión aunque después cambie la pauta.
+        beforeCreate(owner)
+        check(authenticatedUid() == owner.uid)
         // Las reglas permiten crear, nunca sobrescribir el documento de otro intento.
         collection.document(id).set(data + ("createdAt" to FieldValue.serverTimestamp())).await()
     }
@@ -410,7 +427,8 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
         return Prescription(
             checkNotNull(getString("versionId")), getString("previousVersionId"),
             checkNotNull(getString("createdBy")), timeMillis("effectiveAt"),
-            PrescriptionForm.fromFields(fields)
+            PrescriptionForm.fromFields(fields),
+            hasSubMillisecondPrecision = checkNotNull(getTimestamp("effectiveAt")).nanoseconds % 1_000_000 != 0
         )
     }
 

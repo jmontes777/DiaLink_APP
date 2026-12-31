@@ -78,12 +78,7 @@ internal fun PrescriptionScreen(onBack: () -> Unit, content: @Composable (Modifi
 }
 
 @Composable
-internal fun CurrentPrescription(
-    uid: String,
-    modifier: Modifier = Modifier,
-    patient: AssignedPatient? = null,
-    onAskNurse: (() -> Unit)? = null
-) {
+internal fun currentPrescriptionModel(uid: String, patient: AssignedPatient? = null): CurrentPrescriptionViewModel {
     val model = viewModel<CurrentPrescriptionViewModel>(key = "$uid/${patient?.id}") {
         CurrentPrescriptionViewModel(uid, patient?.id)
     }
@@ -91,6 +86,17 @@ internal fun CurrentPrescription(
         model.load()
         onDispose { model.clearSession() }
     }
+    return model
+}
+
+@Composable
+internal fun CurrentPrescription(
+    uid: String,
+    modifier: Modifier = Modifier,
+    patient: AssignedPatient? = null,
+    onAskNurse: (() -> Unit)? = null
+) {
+    val model = currentPrescriptionModel(uid, patient)
     val state = model.state.observeAsState(CurrentPrescriptionState.Loading).value
     PrescriptionContent(
         prescription = (state as? CurrentPrescriptionState.Loaded)?.prescription?.toInfo(),

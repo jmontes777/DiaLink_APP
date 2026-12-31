@@ -260,8 +260,10 @@ for (const path of Object.keys(records)) {
     rejectField('16', 'status', 'PENDING');
     rejectField('18', 'appearance', 'UNKNOWN');
     rejectField('18', 'exchangeNumber', 1.5);
-    // Comprobación de coherencia con el selector actual. El máximo definitivo sigue pendiente.
-    rejectField('19 · Selector 1–3', 'exchangeNumber', 4);
+    test('Líquidos · sin pauta admite una toma superior a tres sin inventar una versión', async () => {
+      await create('alice', { ...payload(path, 'alice'), exchangeNumber: 7 });
+      await denied(create('alice', { ...payload(path, 'alice'), prescriptionVersionId: 'inventada' }));
+    });
   }
 }
 
@@ -1001,4 +1003,36 @@ test('Pautas · solo una edición concurrente puede suceder a la misma versión'
   assert.equal(winner.previousVersionId, 'base');
   assert.equal((await getDocsFromServer(versions)).size, 2);
   assert.deepEqual((await getDocFromServer(doc(versions, winner.versionId))).data(), winner);
+});
+
+test('Líquidos · vigencia al inicio, cambio de pauta y conservación de la toma', async () => {
+  const { current } = prescriptionRefs(clients.alice);
+  const prior = (await getDocFromServer(current)).get('versionId');
+  await publish(clients.doctor, { ...prescription('five', prior), exchangesPerDay: 5 });
+  const at = (await getDocFromServer(current)).get('effectiveAt');
+  const create = fields => addDoc(collection(clients.alice, 'exchanges'), {
+    ...payload('exchanges', 'alice'), startedAt: at, endedAt: at, exchangeNumber: 5, ...fields,
+  });
+  const ref = await create({ prescriptionVersionId: 'five' });
+  const original = (await getDocFromServer(ref)).data();
+  assert.equal(original.drainedVolumeMl, 1800.5);
+  await denied(create({ exchangeNumber: 6, prescriptionVersionId: 'five' }));
+  await denied(create({ exchangeNumber: 6 }));
+  for (const prescriptionVersionId of [prior, null, 'foreign', 1]) await denied(create({ prescriptionVersionId }));
+  const earlier = Timestamp.fromMillis(Math.floor(at.toMillis()) - 1);
+  await denied(create({ startedAt: earlier, prescriptionVersionId: 'five' }));
+  await create({ startedAt: earlier, exchangeNumber: 8 });
+  const future = Timestamp.fromMillis(Date.now() + 86400000);
+  await denied(create({ startedAt: future, endedAt: future, prescriptionVersionId: 'five' }));
+  await publish(clients.doctor, { ...prescription('two', 'five'), exchangesPerDay: 2 });
+  const next = (await getDocFromServer(current)).get('effectiveAt');
+  await denied(create({ prescriptionVersionId: 'five' }));
+  await denied(create({ prescriptionVersionId: 'two', exchangeNumber: 1 }));
+  await create({ exchangeNumber: 5 });
+  const latest = { startedAt: next, endedAt: next, prescriptionVersionId: 'two' };
+  await create({ ...latest, exchangeNumber: 2 });
+  await denied(create({ ...latest, exchangeNumber: 3 }));
+  await denied(updateDoc(ref, { prescriptionVersionId: 'two' }));
+  await denied(getDocFromServer(doc(clients.bob, ref.path)));
+  assert.deepEqual((await getDocFromServer(ref)).data(), original);
 });

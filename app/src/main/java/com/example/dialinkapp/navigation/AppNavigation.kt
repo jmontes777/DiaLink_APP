@@ -38,6 +38,8 @@ import com.example.dialinkapp.screens.patient.PATIENT_HISTORY_DETAIL_ROUTE
 import com.example.dialinkapp.screens.patient.PATIENT_HOME_ROUTE
 import com.example.dialinkapp.screens.patient.PrescriptionScreen
 import com.example.dialinkapp.screens.patient.CurrentPrescription
+import com.example.dialinkapp.screens.patient.CurrentPrescriptionState
+import com.example.dialinkapp.screens.patient.currentPrescriptionModel
 import com.example.dialinkapp.screens.patient.PATIENT_CHAT_ROUTE
 import com.example.dialinkapp.screens.nurse.PatientLoadStatus
 import com.example.dialinkapp.screens.patient.RecordLiquidScreen
@@ -124,7 +126,12 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                             defaultValue = null
                         })
                     ) { entry ->
-                        RecordLiquidScreen(navController, entry.arguments?.getString("dailyRecordId"))
+                        val model = currentPrescriptionModel(session.uid)
+                        RecordLiquidScreen(
+                            navController, entry.arguments?.getString("dailyRecordId"),
+                            prescriptionState = model.state.observeAsState(CurrentPrescriptionState.Loading).value,
+                            onReloadPrescription = model::load
+                        )
                     }
                     composable("Prescription") {
                         PrescriptionScreen(onBack = { navController.popBackStack() }) { modifier ->
