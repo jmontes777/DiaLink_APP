@@ -1,6 +1,7 @@
 package com.example.dialinkapp.screens.doctor
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +30,7 @@ private const val START = "DoctorStart"
 private const val PATIENTS = "DoctorPatients"
 private const val FILE = "DoctorPatientFile"
 private const val RECORDS = "DoctorRecords"
+private const val PRESCRIPTION = "DoctorPrescription"
 private const val INCIDENTS = "DoctorIncidents"
 private const val DETAIL = "DoctorIncidentDetail"
 private const val ADMISSION = "PreAdmission"
@@ -49,8 +51,13 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
     val incidents by model.incidents.observeAsState(IncidentState(loading = true))
     val report by model.report.observeAsState()
     val inRecord = route == RECORDS && report?.selected != null
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val back: () -> Unit = {
-        if (inRecord) model.backToRecords() else nav.popBackStack()
+        when {
+            inRecord -> model.backToRecords()
+            route == PRESCRIPTION && dispatcher != null -> dispatcher.onBackPressed()
+            else -> nav.popBackStack()
+        }
     }
     fun open(destination: String) {
         nav.navigate(destination) { launchSingleTop = true }
@@ -104,9 +111,21 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
                 }
             }
             composable("$FILE/{patientId}") { file ->
-                NursePatientDetail(panel, file.arguments?.getString("patientId"), model::loadPanel) { id ->
+                NursePatientDetail(panel, file.arguments?.getString("patientId"), model::loadPanel,
+                    onPrescription = { open("$PRESCRIPTION/${android.net.Uri.encode(it)}") }) { id ->
                     model.openPatient(id)
                     open(RECORDS)
+                }
+            }
+            composable("$PRESCRIPTION/{patientId}") { file ->
+                val id = file.arguments?.getString("patientId")
+                val state = panel
+                if (state !is NurseState.Loaded) {
+                    PatientLoadStatus(state, model::loadPanel)
+                } else {
+                    val patient = state.patients.find { it.id == id }
+                    if (patient == null) Text("Esta ficha ya no está disponible.")
+                    else DoctorPrescription(uid, patient)
                 }
             }
             composable(INCIDENTS) {
@@ -135,7 +154,7 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
 @Composable
 internal fun DoctorBottomBar(route: String, onTab: (String) -> Unit) {
     val selected = when (route) {
-        FILE, RECORDS, ADMISSION, PENDING -> PATIENTS
+        FILE, RECORDS, PRESCRIPTION, ADMISSION, PENDING -> PATIENTS
         DETAIL -> INCIDENTS
         else -> route
     }

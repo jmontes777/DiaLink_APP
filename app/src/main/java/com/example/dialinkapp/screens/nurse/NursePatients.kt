@@ -29,6 +29,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -167,6 +168,7 @@ internal fun NursePatientDetail(
     state: NurseState,
     patientId: String?,
     onRetry: () -> Unit,
+    onPrescription: ((String) -> Unit)? = null,
     onRecords: (String) -> Unit
 ) {
     Column(
@@ -216,6 +218,16 @@ internal fun NursePatientDetail(
         ) {
             Icon(painterResource(R.drawable.ic_monitor_heart), contentDescription = null)
             Text("Ver registros clínicos", modifier = Modifier.padding(start = Dimensions.spacingSmall))
+        }
+        if (onPrescription != null) {
+            OutlinedButton(
+                onClick = { onPrescription(patient.id) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight),
+                shape = MaterialTheme.shapes.medium
+            ) {
+                Icon(painterResource(R.drawable.ic_prescriptions), contentDescription = null)
+                Text("Pauta de diálisis", modifier = Modifier.padding(start = Dimensions.spacingSmall))
+            }
         }
     }
 }

@@ -19,6 +19,7 @@ assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9099');
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080');
 const firebaseOnly = process.argv.includes('--firebase-only');
 const doctorOnly = process.env.DIALINK_DOCTOR_ONLY === '1';
+const prescriptionOnly = process.env.DIALINK_PRESCRIPTION_ONLY === '1';
 const admissionOnly = process.env.DIALINK_ADMISSION_ONLY === '1';
 const activationOnly = process.env.DIALINK_ACTIVATION_ONLY === '1';
 assert.ok(!firebaseOnly || doctorOnly);
@@ -102,7 +103,7 @@ const inactiveNurse = await account();
 const recordsOnly = process.env.DIALINK_RECORDS_ONLY === '1';
 // M-01: modo independiente para el historial del paciente (solo lectura).
 const historyOnly = process.env.DIALINK_HISTORY_ONLY === '1';
-assert.ok([recordsOnly, historyOnly, doctorOnly, admissionOnly, activationOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
+assert.ok([recordsOnly, historyOnly, doctorOnly, prescriptionOnly, admissionOnly, activationOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
 const secondDoctor = doctorOnly ? await account() : null;
 const doctorApp = doctorOnly ? initializeApp({ projectId, apiKey: 'demo-dialink-only' }, 'doctor-test') : null;
 const env = await initializeTestEnvironment({ projectId, firestore: { host: '127.0.0.1', port: 8080 } });
@@ -128,7 +129,7 @@ try {
       const uid = randomUUID();
       batch.set(doc(db, 'patients', id), {
         uid, name, surname, nurseId: teamNurse.uid, accountActivated,
-        ...((recordsOnly || doctorOnly) && id === 'DL-003' ? { nephrologistId: doctor.uid } : {}),
+        ...((recordsOnly || doctorOnly || prescriptionOnly) && id === 'DL-003' ? { nephrologistId: doctor.uid } : {}),
       });
       if (recordsOnly && id === 'DL-003') {
         const owner = { patientId: id, patientUid: uid };
@@ -223,7 +224,7 @@ try {
     });
     return all;
   }
-  const before = historyOnly || doctorOnly ? await snapshot() : null;
+  const before = historyOnly || doctorOnly || prescriptionOnly ? await snapshot() : null;
   if (doctorOnly) {
     const auth = getAuth(doctorApp);
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
@@ -283,6 +284,7 @@ try {
 
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
   const journeys = firebaseOnly ? [] : activationOnly ? ['activationJourney', 'registerDoctor', 'registerNurse']
+    : prescriptionOnly ? ['prescriptionJourney']
     : admissionOnly ? ['admissionJourney'] : doctorOnly ? ['doctorJourney'] : historyOnly ? ['historyJourney']
     : recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
   for (const journey of journeys) {
@@ -295,7 +297,7 @@ try {
       '-e', 'inactiveEmail', inactiveNurse.email, '-e', 'otherEmail', other.email];
     const result = activationOnly ? await runActivation(journey, args) : adb(...args, '-e', 'password', password,
       'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
-    if (admissionOnly || activationOnly) {
+    if (admissionOnly || activationOnly || prescriptionOnly) {
       // Evitar volcados del árbol de Compose con campos o códigos.
       console.log(result.split('\n').filter(line => /AndroidPersistenceTest\.kt:\d+|OK \(1 test\)/.test(line)).join('\n'));
     } else console.log(result.replaceAll(password, '[oculto]').replace(/[\w-]+@example\.invalid/g, '[ficticio]'));
@@ -335,6 +337,37 @@ try {
       console.log(panel);
       assert.match(panel, /OK \(2 tests\)/);
     }
+  } else if (prescriptionOnly) {
+    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/prescription', resolve('.cache'));
+    await env.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      const path = 'patients/patient001/';
+      const current = (await getDocFromServer(doc(db, path + 'prescriptions/current'))).data();
+      const versions = await getDocsFromServer(collection(db, path + 'prescriptionVersions'));
+      assert.equal(versions.size, 3);
+      const byId = new Map(versions.docs.map(item => [item.id, item.data()]));
+      assert.deepEqual(byId.get(current.versionId), current);
+      const middle = byId.get(current.previousVersionId);
+      const first = byId.get(middle.previousVersionId);
+      assert.equal(first.previousVersionId, null);
+      for (const version of [first, middle, current]) {
+        assert.ok(version.effectiveAt instanceof Timestamp);
+        assert.equal(version.createdBy, doctor.uid);
+      }
+      assert.equal(first.exchangesPerDay, 5);
+      assert.equal(first.infusionVolumeMl, 123.5);
+      assert.equal(first.dwellHours, 1.25);
+      assert.equal(first.diet, 'Texto ficticio');
+      assert.equal(middle.solutionType, 'Cambio simultáneo');
+      assert.equal(current.solutionType, 'Solución B');
+      assert.ok(!('diet' in current));
+      for (const id of ['DL-003', 'patient002']) {
+        assert.ok(!(await getDocFromServer(doc(db, 'patients', id, 'prescriptions', 'current'))).exists());
+        assert.ok((await getDocsFromServer(collection(db, 'patients', id, 'prescriptionVersions'))).empty);
+      }
+    });
+    assert.deepEqual(await snapshot(), before);
+    console.log('Vigente, tres versiones, asignaciones y registros intactos verificados. Capturas en .cache/prescription.');
   } else if (admissionOnly || activationOnly) {
     const folder = activationOnly ? 'activation' : 'admission';
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/' + folder, resolve('.cache'));

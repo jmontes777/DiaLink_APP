@@ -205,7 +205,13 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 
 - [T-18.2](T-18.2.md) define las reglas locales de `patients/{patientId}/prescriptions/current` y `patients/{patientId}/prescriptionVersions/{versionId}`. Leer la vigente por ruta directa. Solo nefrología activa asignada consulta el historial y publica. Enfermería asignada y paciente vinculado solo consultan la vigente.
 - Guardar ambos documentos idénticos en una operación atómica. Usar un ID nuevo, `previousVersionId` nulo en el alta o igual al ID visto al editar, `createdBy` del UID autenticado y `effectiveAt` del servidor. Ante conflicto, releer antes de confirmar otra edición. Nunca modificar versiones anteriores.
-- Campos obligatorios de tratamiento · `exchangesPerDay`, `infusionVolumeMl`, `solutionType` y `dwellHours`. Textos opcionales · `catheterCare`, `diet` y `physicalActivity`. Sin topes clínicos ni vinculación automática con líquidos. Probar con `npm.cmd test` en `demo-dialink`. Integración Android pendiente.
+- Campos obligatorios de tratamiento · `exchangesPerDay`, `infusionVolumeMl`, `solutionType` y `dwellHours`. Textos opcionales · `catheterCare`, `diet` y `physicalActivity`. Sin topes clínicos ni vinculación automática con líquidos. Probar con `npm.cmd test` en `demo-dialink`.
+
+### Gestión de pautas por nefrología (T-18.3)
+
+- [T-18.3](T-18.3.md) añade «Pauta de diálisis» solo a la ficha de nefrología. La ruta recibe el ID de ficha. `PrescriptionViewModel` conserva el borrador en memoria por sesión y paciente. Consultar la vigente al abrir, volver o actualizar. El historial incluye todas las publicaciones, de más reciente a más antigua, con autor (UID) y hora de Madrid.
+- El alta comienza en blanco. La edición recupera la vigente. Revisar los cambios antes de confirmar. `FirestoreRepo.publishPrescription` comprueba la ficha y la predecesora en una transacción. Ante respuesta incierta, reintentar con el mismo ID y contenido. Si ya existe la copia exacta, releer la vigente sin duplicar la publicación. Ante conflicto, conservar el borrador, mostrar la nueva vigente y volver a revisar los cambios antes de confirmar.
+- Con Pixel_8 y los demás modos desactivados, usar `$env:DIALINK_PRESCRIPTION_ONLY = '1'`, ejecutar `npm.cmd run test:android` y retirar la variable con `Remove-Item Env:DIALINK_PRESCRIPTION_ONLY`. El recorrido usa Auth y Firestore de `demo-dialink` y guarda capturas en `.cache/prescription`. Siguen pendientes las vistas de paciente y enfermería, los avisos y los ajustes desde incidencias.
 
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.

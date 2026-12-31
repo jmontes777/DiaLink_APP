@@ -45,6 +45,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.dialinkapp.data.IncidentSource
+import com.example.dialinkapp.data.Publication
 import com.example.dialinkapp.navigation.AppNavigation
 import com.example.dialinkapp.repository.FirestoreRepo
 import com.example.dialinkapp.screens.nurse.dateTime
@@ -905,6 +906,144 @@ class AndroidPersistenceTest {
         compose.onNodeWithContentDescription("Cerrar sesión").performClick()
         waitFor("Iniciar sesión")
         check(auth.currentUser == null)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun prescriptionJourney() = withLocalFirebase { auth, db ->
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
+                AppTheme { AppNavigation() }
+            }
+        }
+        val args = InstrumentationRegistry.getArguments()
+        val fields = compose.onAllNodes(hasSetTextAction())
+        fun login() {
+            waitFor("Iniciar sesión")
+            fields[0].performTextReplacement(checkNotNull(args.getString("doctorEmail")))
+            fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+            click("Entrar")
+            waitFor("Tienes 2 pacientes asignados.")
+        }
+        fun open(name: String) {
+            click("Consultar pacientes")
+            waitFor("Buscar")
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(name))
+            compose.onNodeWithText(name).performClick()
+            waitFor("Ficha del paciente")
+            click("Pauta de diálisis")
+        }
+        fun shot(name: String) = captureDevice(name + "-200", "prescription")
+        fun fill(index: Int, value: String) {
+            fields[index].performScrollTo().assertHeightIsAtLeast(64.dp).performTextReplacement(value)
+        }
+        fun back() = compose.onNodeWithContentDescription("Volver").performClick()
+        login()
+        val uid = checkNotNull(auth.currentUser).uid
+        val repo = FirestoreRepo(uid)
+        runBlocking {
+            expectDenied { repo.loadPrescription("patient002") }
+            expectDenied { repo.loadPrescriptionHistory("patient002") }
+            check(repo.loadPrescription("patient001") == null)
+        }
+        open("Ficticio, Paciente")
+        waitFor("Crear pauta")
+        shot("01-sin-pauta")
+        click("Crear pauta")
+        waitFor("Datos obligatorios")
+        click("Revisar cambios")
+        waitFor("Corrige los campos")
+        compose.onNodeWithText("Escribe el tipo de solución.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Confirmar publicación").assertDoesNotExist()
+        fill(0, "5")
+        fill(1, "123,5")
+        fill(2, "Solución A")
+        fill(3, "1.25")
+        fill(5, "Texto ficticio")
+        fields[0].performScrollTo()
+        shot("02-formulario")
+        click("Revisar cambios")
+        waitFor("Resumen de cambios")
+        compose.onNodeWithText("1,25").performScrollTo().assertIsDisplayed()
+        runBlocking { db.disableNetwork().await() }
+        click("Confirmar publicación")
+        waitFor("Reintentar")
+        compose.onNodeWithText("Solución A").assertExists()
+        runBlocking { db.enableNetwork().await() }
+        click("Reintentar")
+        waitFor("Pauta publicada.")
+        shot("03-vigente")
+        val first = runBlocking { checkNotNull(repo.loadPrescription("patient001")) }
+        check(first.createdBy == uid && first.previousVersionId == null)
+        click("Modificar pauta")
+        waitFor("Datos obligatorios")
+        fields[1].assert(hasText("123,5"))
+        fields[5].assert(hasText("Texto ficticio"))
+        fill(2, "Solución B")
+        fill(5, "")
+        click("Revisar cambios")
+        waitFor("Antes · Solución A")
+        compose.onNodeWithText("Ahora · Se elimina").performScrollTo().assertIsDisplayed()
+        // Otra sesión del mismo profesional publica mientras el resumen sigue abierto.
+        val other = Publication("other-edit", first.versionId, first.treatment.copy(solutionType = "Cambio simultáneo"))
+        runBlocking {
+            expectDenied { repo.publishPrescription("patient002", other) }
+            check(!repo.publishPrescription("patient001", other).conflict)
+        }
+        click("Confirmar publicación")
+        waitFor("La pauta ha cambiado")
+        compose.onNodeWithText("Confirmar publicación").assertDoesNotExist()
+        shot("04-conflicto")
+        click("Revisar mi borrador")
+        waitFor("Datos obligatorios")
+        fields[2].assert(hasText("Solución B"))
+        click("Revisar cambios")
+        waitFor("Antes · Cambio simultáneo")
+        compose.onNodeWithText("Ahora · Se elimina").performScrollTo()
+        shot("05-resumen")
+        click("Confirmar publicación")
+        waitFor("Pauta publicada.")
+        runBlocking {
+            val latest = checkNotNull(repo.loadPrescription("patient001"))
+            check(latest.previousVersionId == other.versionId && latest.treatment.solutionType == "Solución B")
+            // Una respuesta perdida se reconoce incluso cuando la versión ya no es la vigente.
+            val repeated = repo.publishPrescription("patient001", other)
+            check(!repeated.conflict && repeated.current == latest)
+            val versions = repo.loadPrescriptionHistory("patient001")
+            check(versions.size == 3 && versions.first() == latest && versions.last() == first)
+        }
+        click("Historial de pautas")
+        waitFor("Versión 3")
+        shot("06-historial")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Ver versión 1"))
+        click("Ver versión 1")
+        waitFor("Versión publicada")
+        compose.onNodeWithText("Autor · $uid").assertExists()
+        compose.onNodeWithText("Solución A").performScrollTo().assertIsDisplayed()
+        shot("07-detalle")
+        back()
+        waitFor("Historial de pautas")
+        back()
+        waitFor("Modificar pauta")
+        click("Modificar pauta")
+        fill(2, "Borrador temporal")
+        compose.onNodeWithText("Inicio").performClick()
+        waitFor("Consultar pacientes")
+        open("Molina Pérez, Carmen")
+        waitFor("Crear pauta")
+        click("Crear pauta")
+        waitFor("Datos obligatorios")
+        compose.onNodeWithText("Borrador temporal").assertDoesNotExist()
+        fill(2, "Solo en memoria")
+        compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+        login()
+        open("Molina Pérez, Carmen")
+        waitFor("Crear pauta")
+        click("Crear pauta")
+        waitFor("Datos obligatorios")
+        compose.onNodeWithText("Solo en memoria").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+        waitFor("Iniciar sesión")
     }
 
     @OptIn(ExperimentalTestApi::class)

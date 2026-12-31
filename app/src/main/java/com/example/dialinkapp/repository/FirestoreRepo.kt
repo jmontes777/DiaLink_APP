@@ -5,6 +5,10 @@ import com.example.dialinkapp.data.AdmissionForm
 import com.example.dialinkapp.data.AdmissionReceipt
 import com.example.dialinkapp.data.NurseOption
 import com.example.dialinkapp.data.PendingPatient
+import com.example.dialinkapp.data.Prescription
+import com.example.dialinkapp.data.PrescriptionForm
+import com.example.dialinkapp.data.Publication
+import com.example.dialinkapp.data.PublicationResult
 import com.example.dialinkapp.data.admissionDate
 import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +36,7 @@ import com.example.dialinkapp.data.validIncidentReason
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
@@ -390,6 +395,68 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
                     surname = checkNotNull(document.getString("surname"))
                 )
             }
+    }
+
+    private suspend fun prescriptionPatient(patientId: String): DocumentReference {
+        checkNotNull(doctorUid)
+        require(patientId.isNotBlank() && '/' !in patientId)
+        verifiedProfessional()
+        return FirebaseFirestore.getInstance().collection("patients").document(patientId)
+    }
+
+    private fun DocumentSnapshot.prescription(): Prescription {
+        val fields = checkNotNull(data)
+        check("previousVersionId" in fields)
+        return Prescription(
+            checkNotNull(getString("versionId")), getString("previousVersionId"),
+            checkNotNull(getString("createdBy")), timeMillis("effectiveAt"),
+            PrescriptionForm.fromFields(fields)
+        )
+    }
+
+    suspend fun loadPrescription(patientId: String): Prescription? {
+        val ref = prescriptionPatient(patientId).collection("prescriptions").document("current")
+        val current = ref.get(Source.SERVER).await()
+        check(authenticatedUid() == doctorUid && !current.metadata.isFromCache && !current.metadata.hasPendingWrites())
+        return if (current.exists()) current.prescription() else null
+    }
+
+    suspend fun loadPrescriptionHistory(patientId: String): List<Prescription> =
+        prescriptionPatient(patientId).collection("prescriptionVersions")
+            .orderBy("effectiveAt", Query.Direction.DESCENDING)
+            .serverDocuments(checkNotNull(doctorUid))
+            .map { doc -> doc.prescription().also { check(it.versionId == doc.id) } }
+
+    suspend fun publishPrescription(patientId: String, request: Publication): PublicationResult {
+        val patient = prescriptionPatient(patientId)
+        val uid = checkNotNull(doctorUid)
+        require(request.versionId.isNotBlank() && '/' !in request.versionId)
+        val current = patient.collection("prescriptions").document("current")
+        val version = patient.collection("prescriptionVersions").document(request.versionId)
+        val fields = request.treatment.fields() + mapOf(
+            "versionId" to request.versionId, "previousVersionId" to request.previousVersionId,
+            "createdBy" to uid
+        )
+        val conflict = FirebaseFirestore.getInstance().runTransaction { transaction ->
+            check(authenticatedUid() == uid)
+            val file = transaction.get(patient)
+            check(file.getBoolean("accountActivated") == true && file.getString("nephrologistId") == uid)
+            val saved = transaction.get(version)
+            if (saved.exists()) {
+                // Una respuesta perdida puede llegar a comprobarse incluso tras otra publicación.
+                check(saved.getTimestamp("effectiveAt") != null && saved.data?.minus("effectiveAt") == fields)
+                return@runTransaction false
+            }
+            val latest = transaction.get(current)
+            val previous = if (latest.exists()) latest.prescription().versionId else null
+            if (previous != request.previousVersionId) return@runTransaction true
+            val data = fields + ("effectiveAt" to FieldValue.serverTimestamp())
+            transaction.set(version, data)
+            transaction.set(current, data)
+            false
+        }.await()
+        // Nunca presentar el borrador local como vigente, ni siquiera si se confirmó la escritura.
+        return PublicationResult(checkNotNull(loadPrescription(patientId)), conflict)
     }
 
     private fun DocumentSnapshot.timeMillis(field: String): Long =
