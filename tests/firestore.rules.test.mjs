@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
   addDoc, collection, deleteDoc, deleteField, doc, documentId, getDocFromServer, getDocsFromServer,
-  endAt, orderBy, query, serverTimestamp, setDoc, setLogLevel, startAt, Timestamp, updateDoc, where, writeBatch,
+  endAt, orderBy, query, runTransaction, serverTimestamp, setDoc, setLogLevel, startAt, Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 
 // Solo se admite el proyecto de demostración iniciado por npm test.
@@ -878,6 +878,8 @@ test('T14 · Dos clientes simultáneos y un reintento conservan la primera resol
 });
 
 // T-18.2 · Datos sintéticos para probar tipos, sin significado terapéutico.
+const ids = Object.fromEntries(["first","second","v1","v2","v3","base","a","b","five","two"].map(key => [key, crypto.randomUUID()]));
+
 function prescription(versionId, previousVersionId = null) {
   return {
     versionId, previousVersionId, createdBy: 'doctor', effectiveAt: serverTimestamp(),
@@ -893,21 +895,36 @@ function prescriptionRefs(db, id = fileId('alice')) {
   };
 }
 
-function publish(db, data, id, copy = data) {
+function notice(data, patientId) {
+  return {
+    type: data.previousVersionId == null ? 'PRESCRIPTION_CREATED' : 'PRESCRIPTION_UPDATED',
+    patientId, sourceId: data.versionId ?? 'missing', createdAt: serverTimestamp(), readAt: null,
+  };
+}
+
+function noticeRef(db, uid, versionId) {
+  return doc(db, 'users', uid, 'notifications', 'prescription_' + versionId);
+}
+
+function publish(db, data, id = fileId('alice'), copy = data, uid = id === fileId('alice') ? 'alice' : id) {
   const { current, versions } = prescriptionRefs(db, id);
   const batch = writeBatch(db);
   batch.set(current, data);
   batch.set(doc(versions, data.versionId || 'missing-id'), copy);
+  batch.set(noticeRef(db, uid, data.versionId), notice(data, id));
   return batch.commit();
 }
 
 async function newPrescriptionFile(id) {
   await environment.withSecurityRulesDisabled(context =>
-    setDoc(doc(context.firestore(), 'patients', id), { ...team, uid: 'alice', accountActivated: true }));
+    Promise.all([
+      setDoc(doc(context.firestore(), 'patients', id), { ...team, uid: id, accountActivated: true }),
+      setDoc(doc(context.firestore(), 'users', id), { active: true, role: 'PATIENT', patientId: id }),
+    ]));
 }
 
 test('Pautas · acceso por perfil, ficha activa y asignación vigente', async () => {
-  const data = prescription('first');
+  const data = prescription(ids.first);
   for (const uid of ['alice', 'bob', 'nurse', 'nextDoctor', 'nextNurse', 'guest', 'noProfile']) {
     await denied(publish(clients[uid], { ...data, createdBy: uid }));
   }
@@ -917,25 +934,25 @@ test('Pautas · acceso por perfil, ficha activa y asignación vigente', async ()
   for (const uid of ['doctor', 'alice', 'nurse', 'bob', 'nextDoctor', 'nextNurse', 'guest', 'noProfile']) {
     const { current, versions } = prescriptionRefs(clients[uid]);
     if (['doctor', 'alice', 'nurse'].includes(uid)) {
-      assert.equal((await getDocFromServer(current)).data().versionId, 'first');
+      assert.equal((await getDocFromServer(current)).data().versionId, ids.first);
     } else {
       await denied(getDocFromServer(current));
     }
     await denied(getDocsFromServer(current.parent));
     if (uid !== 'doctor') {
-      await denied(getDocFromServer(doc(versions, 'first')));
+      await denied(getDocFromServer(doc(versions, ids.first)));
       await denied(getDocsFromServer(versions));
-      await denied(publish(clients[uid], { ...prescription('second', 'first'), createdBy: uid }));
+      await denied(publish(clients[uid], { ...prescription(ids.second, ids.first), createdBy: uid }));
     }
   }
   await withAssignment('nephrologistId', 'inactiveDoctor', async () => {
     await denied(getDocFromServer(prescriptionRefs(clients.inactiveDoctor).current));
-    await denied(publish(clients.inactiveDoctor, { ...prescription('second', 'first'), createdBy: 'inactiveDoctor' }));
+    await denied(publish(clients.inactiveDoctor, { ...prescription(ids.second, ids.first), createdBy: 'inactiveDoctor' }));
   });
   await withAssignment('nephrologistId', 'nextDoctor', async () => {
     await denied(getDocsFromServer(prescriptionRefs(clients.doctor).versions));
-    await denied(publish(clients.doctor, prescription('second', 'first')));
-    await publish(clients.nextDoctor, { ...prescription('second', 'first'), createdBy: 'nextDoctor' });
+    await denied(publish(clients.doctor, prescription(ids.second, ids.first)));
+    await publish(clients.nextDoctor, { ...prescription(ids.second, ids.first), createdBy: 'nextDoctor' });
     assert.equal((await getDocsFromServer(prescriptionRefs(clients.nextDoctor).versions)).size, 2);
   });
   await withAssignment('nurseId', 'nextNurse', async () => {
@@ -947,7 +964,7 @@ test('Pautas · acceso por perfil, ficha activa y asignación vigente', async ()
 test('Pautas · campos obligatorios, tipos, autor y fecha', async () => {
   const id = 'invalidPrescription';
   await newPrescriptionFile(id);
-  const data = prescription('v1');
+  const data = prescription(ids.v1);
   for (const key of Object.keys(data)) {
     const partial = { ...data };
     delete partial[key];
@@ -962,13 +979,13 @@ test('Pautas · campos obligatorios, tipos, autor y fecha', async () => {
   await publish(clients.doctor, { ...data, diet: '', physicalActivity: 'Prueba', catheterCare: 'Prueba' }, id);
 });
 
-test('Pautas · par atómico, versiones encadenadas e historial inmutable', async () => {
+test('Pautas · trío atómico, versiones encadenadas e historial inmutable', async () => {
   const id = 'atomicPrescription';
   await newPrescriptionFile(id);
   const db = clients.doctor;
   const { current, versions } = prescriptionRefs(db, id);
-  const first = prescription('v1');
-  const ref = doc(versions, 'v1');
+  const first = prescription(ids.v1);
+  const ref = doc(versions, ids.v1);
   await denied(setDoc(current, first));
   await denied(setDoc(ref, first));
   await denied(publish(db, first, id, { ...first, diet: 'Otra' }));
@@ -976,31 +993,31 @@ test('Pautas · par atómico, versiones encadenadas e historial inmutable', asyn
   const original = (await getDocFromServer(ref)).data();
   assert.ok(original.effectiveAt instanceof Timestamp);
   assert.deepEqual((await getDocFromServer(current)).data(), original);
-  const second = prescription('v2', 'v1');
+  const second = prescription(ids.v2, ids.v1);
   await denied(setDoc(current, second));
-  await denied(setDoc(doc(versions, 'v2'), second));
-  await denied(publish(db, prescription('v2'), id));
-  await denied(publish(db, second, id, { ...second, versionId: 'v3' }));
+  await denied(setDoc(doc(versions, ids.v2), second));
+  await denied(publish(db, prescription(ids.v2), id));
+  await denied(publish(db, second, id, { ...second, versionId: ids.v3 }));
   await publish(db, second, id);
-  await denied(publish(db, prescription('v1', 'v2'), id));
+  await denied(publish(db, prescription(ids.v1, ids.v2), id));
   await denied(updateDoc(ref, { diet: 'Cambio' }));
   await denied(deleteDoc(ref));
   await denied(deleteDoc(current));
   assert.deepEqual((await getDocFromServer(ref)).data(), original);
-  assert.equal((await getDocFromServer(current)).data().previousVersionId, 'v1');
+  assert.equal((await getDocFromServer(current)).data().previousVersionId, ids.v1);
 });
 
 test('Pautas · solo una edición concurrente puede suceder a la misma versión', async () => {
   const id = 'concurrentPrescription';
   await newPrescriptionFile(id);
-  await publish(clients.doctor, prescription('base'), id);
-  const results = await Promise.allSettled(['a', 'b'].map(key =>
-    publish(environment.authenticatedContext('doctor').firestore(), prescription(key, 'base'), id)));
+  await publish(clients.doctor, prescription(ids.base), id);
+  const results = await Promise.allSettled([ids.a, ids.b].map(key =>
+    publish(environment.authenticatedContext('doctor').firestore(), prescription(key, ids.base), id)));
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
   assert.equal(results.find(r => r.status === 'rejected').reason.code, 'permission-denied');
   const { current, versions } = prescriptionRefs(clients.doctor, id);
   const winner = (await getDocFromServer(current)).data();
-  assert.equal(winner.previousVersionId, 'base');
+  assert.equal(winner.previousVersionId, ids.base);
   assert.equal((await getDocsFromServer(versions)).size, 2);
   assert.deepEqual((await getDocFromServer(doc(versions, winner.versionId))).data(), winner);
 });
@@ -1008,31 +1025,129 @@ test('Pautas · solo una edición concurrente puede suceder a la misma versión'
 test('Líquidos · vigencia al inicio, cambio de pauta y conservación de la toma', async () => {
   const { current } = prescriptionRefs(clients.alice);
   const prior = (await getDocFromServer(current)).get('versionId');
-  await publish(clients.doctor, { ...prescription('five', prior), exchangesPerDay: 5 });
+  await publish(clients.doctor, { ...prescription(ids.five, prior), exchangesPerDay: 5 });
   const at = (await getDocFromServer(current)).get('effectiveAt');
   const create = fields => addDoc(collection(clients.alice, 'exchanges'), {
     ...payload('exchanges', 'alice'), startedAt: at, endedAt: at, exchangeNumber: 5, ...fields,
   });
-  const ref = await create({ prescriptionVersionId: 'five' });
+  const ref = await create({ prescriptionVersionId: ids.five });
   const original = (await getDocFromServer(ref)).data();
   assert.equal(original.drainedVolumeMl, 1800.5);
-  await denied(create({ exchangeNumber: 6, prescriptionVersionId: 'five' }));
+  await denied(create({ exchangeNumber: 6, prescriptionVersionId: ids.five }));
   await denied(create({ exchangeNumber: 6 }));
   for (const prescriptionVersionId of [prior, null, 'foreign', 1]) await denied(create({ prescriptionVersionId }));
   const earlier = Timestamp.fromMillis(Math.floor(at.toMillis()) - 1);
-  await denied(create({ startedAt: earlier, prescriptionVersionId: 'five' }));
+  await denied(create({ startedAt: earlier, prescriptionVersionId: ids.five }));
   await create({ startedAt: earlier, exchangeNumber: 8 });
   const future = Timestamp.fromMillis(Date.now() + 86400000);
-  await denied(create({ startedAt: future, endedAt: future, prescriptionVersionId: 'five' }));
-  await publish(clients.doctor, { ...prescription('two', 'five'), exchangesPerDay: 2 });
+  await denied(create({ startedAt: future, endedAt: future, prescriptionVersionId: ids.five }));
+  await publish(clients.doctor, { ...prescription(ids.two, ids.five), exchangesPerDay: 2 });
   const next = (await getDocFromServer(current)).get('effectiveAt');
-  await denied(create({ prescriptionVersionId: 'five' }));
-  await denied(create({ prescriptionVersionId: 'two', exchangeNumber: 1 }));
+  await denied(create({ prescriptionVersionId: ids.five }));
+  await denied(create({ prescriptionVersionId: ids.two, exchangeNumber: 1 }));
   await create({ exchangeNumber: 5 });
-  const latest = { startedAt: next, endedAt: next, prescriptionVersionId: 'two' };
+  const latest = { startedAt: next, endedAt: next, prescriptionVersionId: ids.two };
   await create({ ...latest, exchangeNumber: 2 });
   await denied(create({ ...latest, exchangeNumber: 3 }));
-  await denied(updateDoc(ref, { prescriptionVersionId: 'two' }));
+  await denied(updateDoc(ref, { prescriptionVersionId: ids.two }));
   await denied(getDocFromServer(doc(clients.bob, ref.path)));
   assert.deepEqual((await getDocFromServer(ref)).data(), original);
+});
+
+test('Avisos · exigir las tres escrituras, destinatario, vínculo y campos exactos', async () => {
+  const id = 'noticeAtomic';
+  await newPrescriptionFile(id);
+  const db = clients.doctor;
+  const { current, versions } = prescriptionRefs(db, id);
+  const data = prescription(ids.first);
+  const version = doc(versions, ids.first);
+  const ref = noticeRef(db, id, ids.first);
+  const fields = notice(data, id);
+  await denied(setDoc(ref, fields));
+  await denied(writeBatch(db).set(current, data).set(version, data).commit());
+  await denied(writeBatch(db).set(current, data).set(ref, fields).commit());
+  await denied(writeBatch(db).set(version, data).set(ref, fields).commit());
+  await denied(publish(db, data, id, data, 'bob'));
+  await denied(publish(db, prescription('texto'), id));
+  for (const change of [
+    { type: 'PRESCRIPTION_UPDATED' }, { type: 'CHAT' }, { patientId: fileId('bob') },
+    { sourceId: ids.second }, { createdAt: start }, { readAt: serverTimestamp() }, { text: 'extra' },
+  ]) await denied(writeBatch(db).set(current, data).set(version, data)
+    .set(ref, { ...fields, ...change }).commit());
+  const profile = patch => environment.withSecurityRulesDisabled(ctx =>
+    updateDoc(doc(ctx.firestore(), 'users', id), patch));
+  await profile({ active: false });
+  await denied(publish(db, data, id));
+  await profile({ active: true, patientId: fileId('alice') });
+  await denied(publish(db, data, id));
+  await profile({ patientId: id });
+  assert.equal((await getDocFromServer(current)).exists(), false);
+  assert.equal((await getDocFromServer(version)).exists(), false);
+  await publish(db, data, id);
+  const patient = environment.authenticatedContext(id).firestore();
+  const own = doc(patient, ref.path);
+  assert.deepEqual((await getDocFromServer(own)).data(), {
+    ...fields, createdAt: (await getDocFromServer(current)).get('effectiveAt'),
+  });
+  await profile({ active: false });
+  await denied(getDocFromServer(own));
+  await denied(updateDoc(own, { readAt: serverTimestamp() }));
+});
+
+test('Avisos · transacción, lectura privada, marcado único y reintento tras edición', async () => {
+  const id = 'noticeRetry';
+  await newPrescriptionFile(id);
+  const db = clients.doctor;
+  const patient = environment.authenticatedContext(id).firestore();
+  const { current, versions } = prescriptionRefs(db, id);
+  const own = noticeRef(patient, id, ids.first);
+  const list = client => getDocsFromServer(query(collection(client, 'users', id, 'notifications'),
+    where('patientId', '==', id)));
+  const save = data => runTransaction(db, async tx => {
+    const uid = (await tx.get(doc(db, 'patients', id))).get('uid');
+    const version = doc(versions, data.versionId);
+    const saved = await tx.get(version);
+    if (saved.exists()) {
+      assert.deepEqual(saved.data(), { ...data, effectiveAt: saved.get('effectiveAt') });
+      return;
+    }
+    const latest = await tx.get(current);
+    assert.equal(latest.get('versionId') ?? null, data.previousVersionId);
+    tx.set(version, data);
+    tx.set(current, data);
+    tx.set(noticeRef(db, uid, data.versionId), notice(data, id));
+  });
+  const first = prescription(ids.first);
+  await save(first);
+  for (const client of [clients.alice, db, clients.nurse, clients.guest]) {
+    const other = doc(client, own.path);
+    await denied(getDocFromServer(other));
+    await denied(list(client));
+    await denied(updateDoc(other, { readAt: serverTimestamp() }));
+    await denied(deleteDoc(other));
+  }
+  await denied(getDocsFromServer(own.parent));
+  await denied(updateDoc(own, { readAt: start }));
+  for (const change of [{ type: 'CHAT' }, { sourceId: ids.second }, { patientId: 'other' },
+    { createdAt: start }, { extra: true }, { type: deleteField() }]) {
+    await denied(updateDoc(own, { ...change, readAt: serverTimestamp() }));
+  }
+  await updateDoc(own, { readAt: serverTimestamp() });
+  const read = (await getDocFromServer(own)).data();
+  assert.ok(read.readAt instanceof Timestamp);
+  await denied(updateDoc(own, { readAt: null }));
+  await denied(updateDoc(own, { readAt: serverTimestamp() }));
+  await denied(deleteDoc(own));
+  await save(first);
+  await denied(publish(db, first, id));
+  const edit = prescription(ids.second, ids.first);
+  await save(edit);
+  await save(first);
+  await denied(publish(db, prescription(ids.v3, ids.first), id));
+  assert.equal((await list(patient)).size, 2);
+  assert.deepEqual((await getDocFromServer(own)).data(), read);
+  const latest = (await getDocFromServer(current)).data();
+  assert.equal(latest.versionId, ids.second);
+  assert.deepEqual((await getDocFromServer(noticeRef(patient, id, ids.second))).data(),
+    { ...notice(edit, id), createdAt: latest.effectiveAt });
 });

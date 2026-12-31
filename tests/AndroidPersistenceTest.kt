@@ -494,12 +494,18 @@ class AndroidPersistenceTest {
                 checkNotNull(args.getString("password"))).await()
             val patient = db.document("patients/patient001")
             val current = patient.collection("prescriptions").document("current")
+            val versionId = java.util.UUID.randomUUID().toString()
+            val uid = checkNotNull(patient.get(Source.SERVER).await().getString("uid"))
             val data = checkNotNull(current.get(Source.SERVER).await().data) + mapOf(
-                "versionId" to "two", "previousVersionId" to "five", "exchangesPerDay" to 2L,
+                "versionId" to versionId, "previousVersionId" to "five", "exchangesPerDay" to 2L,
                 "effectiveAt" to FieldValue.serverTimestamp()
             )
             db.batch().set(current, data)
-                .set(patient.collection("prescriptionVersions").document("two"), data).commit().await()
+                .set(patient.collection("prescriptionVersions").document(versionId), data)
+                .set(db.document("users/$uid/notifications/prescription_$versionId"), mapOf(
+                    "type" to "PRESCRIPTION_UPDATED", "patientId" to patient.id,
+                    "sourceId" to versionId, "createdAt" to FieldValue.serverTimestamp(), "readAt" to null
+                )).commit().await()
         } finally {
             auth.signOut()
             db.terminate().await()
@@ -1132,7 +1138,7 @@ class AndroidPersistenceTest {
         waitFor("Antes · Solución A")
         compose.onNodeWithText("Ahora · Se elimina").performScrollTo().assertIsDisplayed()
         // Otra sesión del mismo profesional publica mientras el resumen sigue abierto.
-        val other = Publication("other-edit", first.versionId, first.treatment.copy(solutionType = "Cambio simultáneo"))
+        val other = Publication(java.util.UUID.randomUUID().toString(), first.versionId, first.treatment.copy(solutionType = "Cambio simultáneo"))
         runBlocking {
             expectDenied { repo.publishPrescription("patient002", other) }
             check(!repo.publishPrescription("patient001", other).conflict)

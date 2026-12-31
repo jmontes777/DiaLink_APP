@@ -487,9 +487,14 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
             val latest = transaction.get(current)
             val previous = if (latest.exists()) latest.prescription().versionId else null
             if (previous != request.previousVersionId) return@runTransaction true
-            val data = fields + ("effectiveAt" to FieldValue.serverTimestamp())
+            val patientUid = checkNotNull(file.getString("uid"))
+            val notice = patient.firestore.collection("users").document(patientUid)
+                .collection("notifications").document(request.noticeId)
+            val timestamp = FieldValue.serverTimestamp()
+            val data = fields + ("effectiveAt" to timestamp)
             transaction.set(version, data)
             transaction.set(current, data)
+            transaction.set(notice, request.noticeFields(patientId, timestamp))
             false
         }.await()
         // Nunca presentar el borrador local como vigente, ni siquiera si se confirmó la escritura.

@@ -22,7 +22,17 @@ internal data class Publication(
     val versionId: String,
     val previousVersionId: String?,
     val treatment: PrescriptionForm
-)
+) {
+    val noticeId get() = "prescription_$versionId"
+
+    fun noticeFields(patientId: String, createdAt: Any) = mapOf(
+        "type" to if (previousVersionId == null) "PRESCRIPTION_CREATED" else "PRESCRIPTION_UPDATED",
+        "patientId" to patientId,
+        "sourceId" to versionId,
+        "createdAt" to createdAt,
+        "readAt" to null
+    )
+}
 
 internal data class PublicationResult(val current: Prescription, val conflict: Boolean)
 

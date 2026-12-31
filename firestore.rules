@@ -168,6 +168,41 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    match /users/{uid}/notifications/{noticeId} {
+      function recipient() {
+        return request.auth != null && request.auth.uid == uid
+          && activeProfile(resource.data.patientId) && activeFile(resource.data.patientId);
+      }
+
+      function publication(d) {
+        let patient = get(/databases/$(database)/documents/patients/$(d.patientId)).data;
+        let profile = get(/databases/$(database)/documents/users/$(uid)).data;
+        let path = /databases/$(database)/documents/patients/$(d.patientId)/prescriptionVersions/$(d.sourceId);
+        let version = getAfter(path).data;
+        return patient.accountActivated == true && patient.uid == uid
+          && patient.nephrologistId == request.auth.uid && activeNephrologist(request.auth.uid)
+          && profile.active == true && profile.role == 'PATIENT' && profile.patientId == d.patientId
+          && !exists(path) && version.versionId == d.sourceId && version.createdBy == request.auth.uid
+          && version.effectiveAt == request.time
+          // La regla de creación de esa versión exige además igualdad con la vigente.
+          && d.type == (version.previousVersionId == null ? 'PRESCRIPTION_CREATED' : 'PRESCRIPTION_UPDATED');
+      }
+
+      function validNotice(d) {
+        return d.keys().hasOnly(['type', 'patientId', 'sourceId', 'createdAt', 'readAt'])
+          && validId(d.patientId) && d.createdAt == request.time && d.readAt == null
+          && d.sourceId is string
+          && d.sourceId.matches('[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
+          && noticeId == 'prescription_' + d.sourceId && publication(d);
+      }
+
+      allow create: if request.auth != null && validNotice(request.resource.data);
+      allow get, list: if recipient();
+      allow update: if recipient() && resource.data.readAt == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
+        && request.resource.data.readAt == request.time;
+    }
+
     match /patients/{patientId} {
       allow get: if request.auth != null && activeProfile(patientId)
                  && resource.data.uid == request.auth.uid && resource.data.accountActivated == true;
@@ -199,13 +234,20 @@ service cloud.firestore {
         return !exists(path) && getAfter(path).data == d;
       }
 
+      // Exigir un aviso nuevo para esta ficha incluso si se reutiliza el UUID en otra ficha.
+      function newNotice(d) {
+        let uid = get(/databases/$(database)/documents/patients/$(patientId)).data.uid;
+        let path = /databases/$(database)/documents/users/$(uid)/notifications/$('prescription_' + d.versionId);
+        return validId(uid) && !exists(path) && getAfter(path).data.patientId == patientId;
+      }
+
       match /prescriptions/current {
         allow get: if request.auth != null && ((activeProfile(patientId) && activeFile(patientId))
           || assignedProfessional(get(/databases/$(database)/documents/patients/$(patientId)).data));
         allow create: if assignedDoctor() && validPrescription(request.resource.data, null)
-          && newVersion(request.resource.data);
+          && newVersion(request.resource.data) && newNotice(request.resource.data);
         allow update: if assignedDoctor() && validPrescription(request.resource.data, resource.data.versionId)
-          && newVersion(request.resource.data);
+          && newVersion(request.resource.data) && newNotice(request.resource.data);
       }
 
       match /prescriptionVersions/{versionId} {

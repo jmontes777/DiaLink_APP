@@ -232,6 +232,12 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - El modo `DIALINK_DOCTOR_ONLY` de T-13.2 crea una pauta desde la incidencia de constantes y consulta la vigente desde la de líquidos. Solo esta última se resuelve mediante la acción explícita de T-14.
 - Para la revisión final de seguridad quedan pendientes la vinculación opcional de `prescriptionVersionId` y la comprobación de fechas futuras en las reglas de intercambios. No se han cambiado las reglas en esta tarea.
 
+### Avisos internos de pauta (T-18.5.4)
+
+- [T-18.5.4](T-18.5.4.md) añade a la transacción de publicación el aviso `users/{uid}/notifications/prescription_{versionId}`. Usar el UUID v4 de la publicación y el UID de la ficha activada. La vigente, la versión y el aviso se confirman juntos. El reintento de una versión idéntica no escribe ni reconstruye avisos anteriores.
+- Guardar solo `type` (PRESCRIPTION_CREATED o PRESCRIPTION_UPDATED), `patientId`, `sourceId`, `createdAt` del servidor y `readAt` nulo. Solo el paciente activo vinculado consulta su ruta filtrando por patientId y puede pasar readAt una vez a la hora del servidor. Sin borrados, texto libre ni permisos para otros eventos.
+- Probar las reglas locales con `npm.cmd test` en demo-dialink. No se han publicado. La interfaz y las escuchas siguen pendientes.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.
