@@ -62,6 +62,9 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
     fun open(destination: String) {
         nav.navigate(destination) { launchSingleTop = true }
     }
+    fun openPrescription(patientId: String) {
+        open("$PRESCRIPTION/${android.net.Uri.encode(patientId)}")
+    }
     fun tab(destination: String) {
         if (nav.currentDestination?.route == destination) return
         nav.popBackStack(START, false)
@@ -112,7 +115,7 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
             }
             composable("$FILE/{patientId}") { file ->
                 NursePatientDetail(panel, file.arguments?.getString("patientId"), model::loadPanel,
-                    onPrescription = { open("$PRESCRIPTION/${android.net.Uri.encode(it)}") }) { id ->
+                    onPrescription = ::openPrescription) { id ->
                     model.openPatient(id)
                     open(RECORDS)
                 }
@@ -141,7 +144,8 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
             }
             composable(DETAIL) {
                 val detail = report?.takeIf { it.incident != null }
-                PatientReport(detail, model::selectRecord, model::retry, model::openResolution)
+                PatientReport(detail, model::selectRecord, model::retry,
+                    onResolve = model::openResolution, onPrescription = ::openPrescription)
                 detail?.dialog?.let {
                     ResolutionDialog(it, checkNotNull(detail.incident), model::editResolution,
                         model::confirmResolution, model::dismissResolution)

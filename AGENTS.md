@@ -217,7 +217,7 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 
 - [T-18.4](T-18.4.md) conecta «Ver prescripción» del paciente y «Pauta de diálisis» en la ficha de enfermería. Compartir la vista de solo lectura y consultar únicamente la vigente. El paciente no proporciona un ID de ficha. Verificar el vínculo recíproco. En enfermería usar la ficha del listado y comprobar la asignación vigente mediante las reglas.
 - Consultar el servidor al entrar o volver a la pantalla y con «Actualizar». Descartar la pauta anterior durante la carga, ante error y al salir. Solo una lectura correcta sin documento indica ausencia. Mostrar fecha y hora de Madrid y omitir los textos opcionales vacíos. «Preguntar a enfermería» mantiene el acceso provisional del paciente.
-- El modo de integración de T-18.3 ejecuta primero `prescriptionJourney` y después `readPrescriptionJourney` al 200 % sobre las mismas publicaciones ficticias. Mantener el historial y la edición exclusivos de nefrología. Siguen pendientes los avisos y los ajustes desde incidencias.
+- El modo de integración de T-18.3 ejecuta primero `prescriptionJourney` y después `readPrescriptionJourney` al 200 % sobre las mismas publicaciones ficticias. Mantener el historial y la edición exclusivos de nefrología. Siguen pendientes los avisos.
 
 ### Pauta y registro de líquidos (T-18.5.1)
 
@@ -225,6 +225,12 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - Si la vigente ya era efectiva al inicio y el intercambio ya empezó, ofrecer del 1 al número prescrito y guardar `prescriptionVersionId`. En otro caso permitir el número manual positivo sin inventar una versión. No seleccionar una toma por defecto. Mantener `dailyRecordId`, la revisión independiente y los documentos antiguos sin cambios. No consultar el historial como paciente.
 - Releer al volver y comprobar antes de crear. Si cambia la versión aplicable, conservar el borrador y revisar la toma. Reconocer primero un reintento ya guardado aunque haya cambiado la pauta. Las reglas locales comprueban la referencia opcional y el número según el inicio. No se han publicado.
 - Para probar, con Pixel_8 y los demás modos desactivados, usar `$env:DIALINK_LIQUID_ONLY = '1'`, ejecutar `npm.cmd run test:android` y retirar la variable con `Remove-Item Env:DIALINK_LIQUID_ONLY`. El recorrido usa Auth y Firestore de `demo-dialink` y guarda capturas en `.cache/liquid`. Ejecutar también `npm.cmd test` para las reglas.
+
+### Ajuste de pauta desde incidencias (T-18.5.2)
+
+- [T-18.5.2](T-18.5.2.md) añade «Ajustar pauta de diálisis» al detalle de nefrología tras cargar el origen de una incidencia abierta. Usar el ID de la ficha de la incidencia y la misma ruta de gestión que desde Pacientes. Volver conserva el detalle. Publicar exige confirmación y mantiene intactos la incidencia, los registros y las revisiones.
+- El modo `DIALINK_DOCTOR_ONLY` de T-13.2 crea una pauta desde la incidencia de constantes y consulta la vigente desde la de líquidos. Solo esta última se resuelve mediante la acción explícita de T-14.
+- Para la revisión final de seguridad quedan pendientes la vinculación opcional de `prescriptionVersionId` y la comprobación de fechas futuras en las reglas de intercambios. No se han cambiado las reglas en esta tarea.
 
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.

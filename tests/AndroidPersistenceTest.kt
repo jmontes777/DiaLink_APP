@@ -1394,6 +1394,33 @@ class AndroidPersistenceTest {
         show("Peso: 70,5 kg")
         show("Constantes pendientes")
         captureDevice("02-constantes-200", "doctor")
+        show("Ajustar pauta de diálisis")
+        captureDevice("06-ajustar-pauta-200", "doctor")
+        click("Ajustar pauta de diálisis")
+        waitFor("Crear pauta")
+        compose.onNodeWithText("Paciente Ficticio · patient001").assertExists()
+        click("Crear pauta")
+        waitFor("Datos obligatorios")
+        val fields = compose.onAllNodes(hasSetTextAction())
+        listOf("5", "123,5", "Solución ficticia", "1,25").forEachIndexed { index, value ->
+            fields[index].performScrollTo().performTextReplacement(value)
+        }
+        click("Revisar cambios")
+        waitFor("Resumen de cambios")
+        runBlocking {
+            check(doctor.loadPrescription(daily.patient.id) == null)
+            expectDenied { doctor.loadPrescription("patient002") }
+        }
+        click("Confirmar publicación")
+        waitFor("Pauta publicada.")
+        runBlocking {
+            check(doctor.loadPrescription(daily.patient.id)?.treatment?.solutionType == "Solución ficticia")
+            check(doctor.loadAssignedIncidents().single { it.id == daily.id }.status == "OPEN")
+        }
+        compose.onNodeWithContentDescription("Volver").performClick()
+        show("Revisar medición")
+        show("Incidencia abierta")
+        show("Peso: 70,5 kg")
         compose.onNodeWithContentDescription("Volver").performClick()
         openIncident(takeLabel, "Revisar segunda toma")
         show("Toma 2")
@@ -1404,6 +1431,11 @@ class AndroidPersistenceTest {
         show("Peso: 68,5 kg")
         show("Constantes validadas")
         val notes = "Valoración ficticia de la toma."
+        show("Ajustar pauta de diálisis")
+        click("Ajustar pauta de diálisis")
+        waitFor("Modificar pauta")
+        compose.onNodeWithText("Solución ficticia").assertExists()
+        compose.onNodeWithContentDescription("Volver").performClick()
         show("Resolver incidencia")
         click("Resolver incidencia")
         waitFor("Continuar")

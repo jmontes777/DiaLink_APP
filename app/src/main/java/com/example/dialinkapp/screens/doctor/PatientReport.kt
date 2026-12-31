@@ -17,7 +17,8 @@ internal fun PatientReport(
     state: DoctorReport?,
     onSelect: (String) -> Unit,
     onRetry: () -> Unit,
-    onResolve: (() -> Unit)? = null
+    onResolve: (() -> Unit)? = null,
+    onPrescription: ((String) -> Unit)? = null
 ) {
     val incident = state?.incident
     val record = state?.selected
@@ -89,10 +90,16 @@ internal fun PatientReport(
                 }
             }
         }
-        if (incident?.status == "OPEN" && incident.resolution == null && onResolve != null) {
-            item {
-                Button(onClick = onResolve, shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)) {
+        if (incident?.status == "OPEN" && incident.resolution == null) {
+            val action = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)
+            if (onPrescription != null) item {
+                OutlinedButton(onClick = { onPrescription(incident.patient.id) },
+                    shape = MaterialTheme.shapes.medium, modifier = action) {
+                    Text("Ajustar pauta de diálisis")
+                }
+            }
+            if (onResolve != null) item {
+                Button(onClick = onResolve, shape = MaterialTheme.shapes.medium, modifier = action) {
                     Text("Resolver incidencia")
                 }
             }

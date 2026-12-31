@@ -50,7 +50,7 @@ class DoctorPanelTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun onlyOpenIncidentsOfferResolutionWithLargeText() {
+    fun onlyOpenIncidentsOfferActionsWithLargeText() {
         val patient = AssignedPatient("a", "1", "María", "Pérez")
         val record = DailyRecord("r", "a", "1", 0, 0, 65.5, 120, 80, "GOOD", "VALIDATED",
             null, NurseReview("n", 1, "Nota de revisión"))
@@ -69,7 +69,7 @@ class DoctorPanelTest {
                             {}, {}, onResolve = {
                                 incident = incident.copy(status = "RESOLVED",
                                     resolution = IncidentResolution("doctor", 3, "Observación ficticia"))
-                            })
+                            }, onPrescription = { check(it == patient.id) })
                     } else {
                         IncidentList(IncidentState(listOf(incident)), {}) { detail = it == incident.id }
                     }
@@ -93,9 +93,17 @@ class DoctorPanelTest {
         show("Constantes validadas")
         show("Nota de revisión")
         compose.onNodeWithText("Derivar al nefrólogo").assertDoesNotExist()
+        val adjust = "Ajustar pauta de diálisis"
+        show(adjust)
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(adjust, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { check(it(layouts)) }
+        check(!layouts.single().hasVisualOverflow)
+        compose.onNodeWithText(adjust).assertHeightIsAtLeast(56.dp).assertIsEnabled().performClick()
         show("Resolver incidencia")
         compose.onNodeWithText("Resolver incidencia").assertHeightIsAtLeast(56.dp).performClick()
         compose.onNodeWithText("Resolver incidencia").assertDoesNotExist()
+        compose.onNodeWithText(adjust).assertDoesNotExist()
         show("Incidencia resuelta")
         show("Observación ficticia")
     }
