@@ -211,7 +211,13 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 
 - [T-18.3](T-18.3.md) añade «Pauta de diálisis» solo a la ficha de nefrología. La ruta recibe el ID de ficha. `PrescriptionViewModel` conserva el borrador en memoria por sesión y paciente. Consultar la vigente al abrir, volver o actualizar. El historial incluye todas las publicaciones, de más reciente a más antigua, con autor (UID) y hora de Madrid.
 - El alta comienza en blanco. La edición recupera la vigente. Revisar los cambios antes de confirmar. `FirestoreRepo.publishPrescription` comprueba la ficha y la predecesora en una transacción. Ante respuesta incierta, reintentar con el mismo ID y contenido. Si ya existe la copia exacta, releer la vigente sin duplicar la publicación. Ante conflicto, conservar el borrador, mostrar la nueva vigente y volver a revisar los cambios antes de confirmar.
-- Con Pixel_8 y los demás modos desactivados, usar `$env:DIALINK_PRESCRIPTION_ONLY = '1'`, ejecutar `npm.cmd run test:android` y retirar la variable con `Remove-Item Env:DIALINK_PRESCRIPTION_ONLY`. El recorrido usa Auth y Firestore de `demo-dialink` y guarda capturas en `.cache/prescription`. Siguen pendientes las vistas de paciente y enfermería, los avisos y los ajustes desde incidencias.
+- Con Pixel_8 y los demás modos desactivados, usar `$env:DIALINK_PRESCRIPTION_ONLY = '1'`, ejecutar `npm.cmd run test:android` y retirar la variable con `Remove-Item Env:DIALINK_PRESCRIPTION_ONLY`. El recorrido usa Auth y Firestore de `demo-dialink` y guarda capturas en `.cache/prescription`. La consulta de paciente y enfermería se incorpora en T-18.4.
+
+### Consulta de pautas (T-18.4)
+
+- [T-18.4](T-18.4.md) conecta «Ver prescripción» del paciente y «Pauta de diálisis» en la ficha de enfermería. Compartir la vista de solo lectura y consultar únicamente la vigente. El paciente no proporciona un ID de ficha. Verificar el vínculo recíproco. En enfermería usar la ficha del listado y comprobar la asignación vigente mediante las reglas.
+- Consultar el servidor al entrar o volver a la pantalla y con «Actualizar». Descartar la pauta anterior durante la carga, ante error y al salir. Solo una lectura correcta sin documento indica ausencia. Mostrar fecha y hora de Madrid y omitir los textos opcionales vacíos. «Preguntar a enfermería» mantiene el acceso provisional del paciente.
+- El modo de integración de T-18.3 ejecuta primero `prescriptionJourney` y después `readPrescriptionJourney` al 200 % sobre las mismas publicaciones ficticias. Mantener el historial y la edición exclusivos de nefrología. Siguen pendientes los avisos y los ajustes desde incidencias.
 
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.

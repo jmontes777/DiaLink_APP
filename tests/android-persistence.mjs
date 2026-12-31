@@ -128,7 +128,7 @@ try {
     ]) {
       const uid = randomUUID();
       batch.set(doc(db, 'patients', id), {
-        uid, name, surname, nurseId: teamNurse.uid, accountActivated,
+        uid, name, surname, nurseId: prescriptionOnly && id === 'DL-003' ? nurse.uid : teamNurse.uid, accountActivated,
         ...((recordsOnly || doctorOnly || prescriptionOnly) && id === 'DL-003' ? { nephrologistId: doctor.uid } : {}),
       });
       if (recordsOnly && id === 'DL-003') {
@@ -284,7 +284,7 @@ try {
 
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
   const journeys = firebaseOnly ? [] : activationOnly ? ['activationJourney', 'registerDoctor', 'registerNurse']
-    : prescriptionOnly ? ['prescriptionJourney']
+    : prescriptionOnly ? ['prescriptionJourney', 'readPrescriptionJourney']
     : admissionOnly ? ['admissionJourney'] : doctorOnly ? ['doctorJourney'] : historyOnly ? ['historyJourney']
     : recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
   for (const journey of journeys) {

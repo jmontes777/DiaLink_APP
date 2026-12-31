@@ -37,6 +37,9 @@ import com.example.dialinkapp.screens.patient.HomePatient
 import com.example.dialinkapp.screens.patient.PATIENT_HISTORY_DETAIL_ROUTE
 import com.example.dialinkapp.screens.patient.PATIENT_HOME_ROUTE
 import com.example.dialinkapp.screens.patient.PrescriptionScreen
+import com.example.dialinkapp.screens.patient.CurrentPrescription
+import com.example.dialinkapp.screens.patient.PATIENT_CHAT_ROUTE
+import com.example.dialinkapp.screens.nurse.PatientLoadStatus
 import com.example.dialinkapp.screens.patient.RecordLiquidScreen
 import com.example.dialinkapp.screens.patient.RecordVitalSignsScreen
 
@@ -47,6 +50,7 @@ private const val HOME_NURSE = "HomeNurse"
 private const val NURSE_PATIENTS = "NursePatients"
 private const val NURSE_REVIEW = "NurseReview"
 private const val NURSE_INCIDENTS = "NurseIncidents"
+private const val NURSE_PRESCRIPTION = "NursePrescription"
 private const val NURSE_DETAIL = "NursePatientDetail"
 private const val NURSE_RECORDS = "NurseRecords"
 private const val HOME_DOCTOR = "HomeDoctor"
@@ -122,7 +126,13 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                     ) { entry ->
                         RecordLiquidScreen(navController, entry.arguments?.getString("dailyRecordId"))
                     }
-                    composable("Prescription") { PrescriptionScreen(navController) }
+                    composable("Prescription") {
+                        PrescriptionScreen(onBack = { navController.popBackStack() }) { modifier ->
+                            CurrentPrescription(session.uid, modifier) {
+                                navController.navigate(PATIENT_CHAT_ROUTE) { launchSingleTop = true }
+                            }
+                        }
+                    }
                     composable("History") { HistoryScreen(navController) }
                     // Detalle del historial: recibe solo el identificador del registro (M-01)
                     composable(
@@ -208,12 +218,34 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                                 state = model.state.observeAsState(NurseState.Loading).value,
                                 patientId = entry.arguments?.getString("patientId"),
                                 onRetry = reload,
+                                onPrescription = { id ->
+                                    navController.navigate("$NURSE_PRESCRIPTION/${Uri.encode(id)}") {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onRecords = { id ->
                                     navController.navigate("$NURSE_RECORDS/${Uri.encode(id)}") {
                                         launchSingleTop = true
                                     }
                                 }
                             )
+                        }
+                    }
+                    composable(
+                        "$NURSE_PRESCRIPTION/{patientId}",
+                        arguments = listOf(navArgument("patientId") { type = NavType.StringType })
+                    ) { entry ->
+                        val id = entry.arguments?.getString("patientId")
+                        val panel = model.state.observeAsState(NurseState.Loading).value
+                        NurseScaffold(
+                            onSignOut = authViewModel::signOut,
+                            onBack = { navController.popBackStack() },
+                            onHome = { navController.popBackStack(HOME_NURSE, false) },
+                            onPatients = { navController.popBackStack(NURSE_PATIENTS, false) }
+                        ) {
+                            val patient = (panel as? NurseState.Loaded)?.patients?.find { it.id == id }
+                            if (patient != null) CurrentPrescription(session.uid, patient = patient)
+                            else PatientLoadStatus(if (panel is NurseState.Loaded) NurseState.Error else panel, reload)
                         }
                     }
                     composable(

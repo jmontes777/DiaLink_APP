@@ -980,6 +980,8 @@ class AndroidPersistenceTest {
         fields[1].assert(hasText("123,5"))
         fields[5].assert(hasText("Texto ficticio"))
         fill(2, "Solución B")
+        fill(4, "Cuidado de prueba")
+        fill(6, "Actividad de prueba")
         fill(5, "")
         click("Revisar cambios")
         waitFor("Antes · Solución A")
@@ -1044,6 +1046,106 @@ class AndroidPersistenceTest {
         compose.onNodeWithText("Solo en memoria").assertDoesNotExist()
         compose.onNodeWithContentDescription("Cerrar sesión").performClick()
         waitFor("Iniciar sesión")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun readPrescriptionJourney() = withLocalFirebase { auth, db ->
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
+                AppTheme { AppNavigation() }
+            }
+        }
+        val args = InstrumentationRegistry.getArguments()
+        fun login(key: String) {
+            waitFor("Iniciar sesión")
+            val fields = compose.onAllNodes(hasSetTextAction())
+            fields[0].performTextReplacement(checkNotNull(args.getString(key)))
+            fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+            click("Entrar")
+            waitFor(if (key == "nurseEmail") "Panel de Enfermería" else "Panel de Paciente")
+        }
+        fun logout() {
+            compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+            waitFor("Iniciar sesión")
+            check(auth.currentUser == null)
+            compose.onNodeWithText("Solución B", substring = true).assertDoesNotExist()
+        }
+        fun select(label: String) {
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+            compose.onNodeWithText(label).performClick()
+        }
+        fun shot(name: String) = captureDevice(name + "-200", "prescription")
+        fun readOnly() {
+            for (action in listOf("Crear pauta", "Modificar pauta", "Historial de pautas")) {
+                compose.onNodeWithText(action).assertDoesNotExist()
+            }
+        }
+        fun checkCurrent() {
+            waitFor("Tipo de solución: Solución B")
+            readOnly()
+            compose.onNodeWithText("Vigente desde el", substring = true).assertExists()
+            compose.onNodeWithText("Intercambios diarios: 5").assertExists()
+            compose.onNodeWithText("Volumen de infusión por intercambio: 123,5 mL").assertExists()
+            compose.onNodeWithText("Tiempo de permanencia: 1,25 h").assertExists()
+            compose.onNodeWithText("Cuidado de prueba").assertExists()
+            compose.onNodeWithText("Actividad física: Actividad de prueba").assertExists()
+            compose.onNodeWithText("Texto ficticio", substring = true).assertDoesNotExist()
+            runBlocking {
+                val patient = db.document("patients/patient001")
+                val current = patient.collection("prescriptions").document("current")
+                val id = checkNotNull(current.get(Source.SERVER).await().getString("versionId"))
+                expectDenied { patient.collection("prescriptionVersions").document(id).get(Source.SERVER).await() }
+                expectDenied { current.update("solutionType", "Cambio denegado").await() }
+                expectDenied { db.document("patients/patient002/prescriptions/current").get(Source.SERVER).await() }
+            }
+        }
+        login("email")
+        select("Ver prescripción")
+        checkCurrent()
+        shot("08-paciente")
+        compose.onNodeWithText("Preguntar a enfermería").performScrollTo().assertIsDisplayed()
+            .assertHeightIsAtLeast(56.dp)
+        shot("09-indicaciones")
+        runBlocking { db.disableNetwork().await() }
+        click("Actualizar")
+        waitFor("Reintentar")
+        compose.onNodeWithText("Solución B", substring = true).assertDoesNotExist()
+        shot("10-error")
+        runBlocking { db.enableNetwork().await() }
+        click("Reintentar")
+        waitFor("Tipo de solución: Solución B")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Panel de Paciente")
+        logout()
+        login("otherEmail")
+        select("Ver prescripción")
+        waitFor("Tu prescripción todavía")
+        readOnly()
+        compose.onNodeWithText("Solución B", substring = true).assertDoesNotExist()
+        shot("11-sin-pauta")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("Panel de Paciente")
+        logout()
+        login("nurseEmail")
+        click("Mis pacientes")
+        waitFor("Buscar")
+        select("Ficticio, Paciente")
+        waitFor("Ficha del paciente")
+        click("Pauta de diálisis")
+        checkCurrent()
+        compose.onNodeWithText("Preguntar a enfermería").assertDoesNotExist()
+        shot("12-enfermeria")
+        compose.onNodeWithText("Pacientes").performClick()
+        waitFor("Buscar")
+        select("Molina Pérez, Carmen")
+        waitFor("Ficha del paciente")
+        click("Pauta de diálisis")
+        waitFor("Este paciente no tiene una pauta vigente.")
+        readOnly()
+        compose.onNodeWithText("Solución B", substring = true).assertDoesNotExist()
+        shot("13-otra-ficha")
+        logout()
     }
 
     @OptIn(ExperimentalTestApi::class)

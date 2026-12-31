@@ -415,9 +415,28 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
     }
 
     suspend fun loadPrescription(patientId: String): Prescription? {
-        val ref = prescriptionPatient(patientId).collection("prescriptions").document("current")
+        return currentPrescription(prescriptionPatient(patientId), checkNotNull(doctorUid))
+    }
+
+    // El paciente no elige ficha. En enfermería las reglas comprueban la asignación al leer.
+    suspend fun readCurrentPrescription(uid: String, nursePatientId: String?): Prescription? {
+        check(authenticatedUid() == uid)
+        val id = if (nursePatientId == null) {
+            verifiedOwner().patientId
+        } else {
+            require(nursePatientId.isNotBlank() && '/' !in nursePatientId)
+            val nurse = verifiedProfessional()
+            check(nurse.uid == uid && nurse.assignmentField == "nurseId")
+            nursePatientId
+        }
+        val patient = FirebaseFirestore.getInstance().collection("patients").document(id)
+        return currentPrescription(patient, uid)
+    }
+
+    private suspend fun currentPrescription(patient: DocumentReference, uid: String): Prescription? {
+        val ref = patient.collection("prescriptions").document("current")
         val current = ref.get(Source.SERVER).await()
-        check(authenticatedUid() == doctorUid && !current.metadata.isFromCache && !current.metadata.hasPendingWrites())
+        check(authenticatedUid() == uid && !current.metadata.isFromCache && !current.metadata.hasPendingWrites())
         return if (current.exists()) current.prescription() else null
     }
 

@@ -40,6 +40,7 @@ import com.example.dialinkapp.screens.patient.HistoryScreen
 import com.example.dialinkapp.screens.patient.HistoryViewModel
 import com.example.dialinkapp.screens.patient.HomePatient
 import com.example.dialinkapp.screens.patient.PrescriptionScreen
+import com.example.dialinkapp.screens.patient.PrescriptionContent
 import com.example.dialinkapp.screens.patient.RecordLiquidScreen
 import com.example.dialinkapp.screens.patient.RecordLiquidViewModel
 import com.example.dialinkapp.screens.patient.RecordVitalSignsScreen
@@ -151,7 +152,9 @@ class PatientAccessibilityTest {
                         when (screen) {
                             "history" -> HistoryScreen(nav, history)
                             "detail" -> HistoryDetailScreen(nav, "r1", history)
-                            "prescription" -> PrescriptionScreen(nav)
+                            "prescription" -> PrescriptionScreen(onBack = { nav.popBackStack() }) { modifier ->
+                                PrescriptionContent(null, {}, modifier, onReload = {})
+                            }
                             "chat" -> ChatScreen(nav)
                             "guide" -> GuideScreen(nav)
                         }

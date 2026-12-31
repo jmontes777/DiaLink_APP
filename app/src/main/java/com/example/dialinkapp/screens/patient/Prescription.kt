@@ -30,44 +30,88 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.navigation.NavHostController
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.livedata.observeAsState
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.CircularProgressIndicator
+import com.example.dialinkapp.data.AssignedPatient
+import com.example.dialinkapp.data.Prescription
 import com.example.dialinkapp.R
 import com.example.dialinkapp.ui.theme.AppTheme
 import com.example.dialinkapp.ui.theme.Dimensions
 import com.example.dialinkapp.ui.theme.StatusColors
 
-// Contenido de la prescripción activa, agrupado como en los Moqups
-data class PrescriptionInfo(
+internal data class PrescriptionInfo(
+    val effectiveDate: String,
     val dialysis: List<String>,
     val catheterCare: List<String>,
     val dietAndActivity: List<String>
 )
 
-@Composable
-fun PrescriptionScreen(navController: NavHostController) {
-    Scaffold(
-        topBar = {
-            PatientSubScreenTopBar(
-                title = "Ver prescripción",
-                onBack = { navController.popBackStack() }
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { paddingValues ->
-        // La prescripción se cargará desde Firestore cuando exista su colección y sus reglas
-        PrescriptionContent(
-            prescription = null,
-            onAskNurse = { navController.navigate(PATIENT_CHAT_ROUTE) },
-            modifier = Modifier.padding(paddingValues)
-        )
-    }
+internal fun effectiveDateLabel(version: Prescription) =
+    "Vigente desde el ${recordLabel(version.effectiveAtMillis)} (Madrid)"
+
+private fun Prescription.toInfo() = with(treatment) {
+    PrescriptionInfo(
+        effectiveDateLabel(this@toInfo),
+        listOf(
+            "Intercambios diarios: $exchangesPerDay",
+            "Volumen de infusión por intercambio: $infusionVolumeMl mL",
+            "Tipo de solución: $solutionType",
+            "Tiempo de permanencia: $dwellHours h"
+        ),
+        listOf(catheterCare).filter { it.isNotBlank() },
+        buildList {
+            if (diet.isNotBlank()) add("Dieta: $diet")
+            if (physicalActivity.isNotBlank()) add("Actividad física: $physicalActivity")
+        }
+    )
 }
 
 @Composable
-fun PrescriptionContent(
+internal fun PrescriptionScreen(onBack: () -> Unit, content: @Composable (Modifier) -> Unit) {
+    Scaffold(
+        topBar = { PatientSubScreenTopBar(title = "Ver prescripción", onBack = onBack) },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { padding -> content(Modifier.padding(padding)) }
+}
+
+@Composable
+internal fun CurrentPrescription(
+    uid: String,
+    modifier: Modifier = Modifier,
+    patient: AssignedPatient? = null,
+    onAskNurse: (() -> Unit)? = null
+) {
+    val model = viewModel<CurrentPrescriptionViewModel>(key = "$uid/${patient?.id}") {
+        CurrentPrescriptionViewModel(uid, patient?.id)
+    }
+    DisposableEffect(model) {
+        model.load()
+        onDispose { model.clearSession() }
+    }
+    val state = model.state.observeAsState(CurrentPrescriptionState.Loading).value
+    PrescriptionContent(
+        prescription = (state as? CurrentPrescriptionState.Loaded)?.prescription?.toInfo(),
+        onAskNurse = onAskNurse,
+        modifier = modifier,
+        patientName = patient?.let { "${it.name} ${it.surname} · ${it.id}" },
+        loading = state == CurrentPrescriptionState.Loading,
+        error = state == CurrentPrescriptionState.Error,
+        onReload = model::load
+    )
+}
+
+@Composable
+internal fun PrescriptionContent(
     prescription: PrescriptionInfo?,
-    onAskNurse: () -> Unit,
-    modifier: Modifier = Modifier
+    onAskNurse: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    patientName: String? = null,
+    loading: Boolean = false,
+    error: Boolean = false,
+    onReload: () -> Unit
 ) {
     Column(
         modifier = modifier
@@ -76,9 +120,17 @@ fun PrescriptionContent(
             .padding(Dimensions.screenPadding),
         verticalArrangement = Arrangement.spacedBy(Dimensions.spacingMedium)
     ) {
-        if (prescription == null) {
-            NoPrescriptionMessage()
+        if (patientName != null) FormSectionTitle(patientName)
+        if (loading) {
+            CircularProgressIndicator()
+            Text("Consultando la pauta…")
+        } else if (error) {
+            FormErrorText("No se ha podido consultar la pauta. Comprueba la conexión o el acceso.")
+        } else if (prescription == null) {
+            if (patientName == null) NoPrescriptionMessage()
+            else Text("Este paciente no tiene una pauta vigente.")
         } else {
+            Text(prescription.effectiveDate, style = MaterialTheme.typography.bodyLarge)
             // Cabeceras en contenedores del tema con texto blanco: contraste aproximado de 5,2:1
             PrescriptionSection(
                 title = "Pauta de diálisis",
@@ -86,13 +138,13 @@ fun PrescriptionContent(
                 headerColor = MaterialTheme.colorScheme.tertiaryContainer,
                 headerContentColor = MaterialTheme.colorScheme.onTertiaryContainer
             )
-            PrescriptionSection(
+            if (prescription.catheterCare.isNotEmpty()) PrescriptionSection(
                 title = "Cuidado del catéter",
                 lines = prescription.catheterCare,
                 headerColor = MaterialTheme.colorScheme.primaryContainer,
                 headerContentColor = MaterialTheme.colorScheme.onPrimaryContainer
             )
-            PrescriptionSection(
+            if (prescription.dietAndActivity.isNotEmpty()) PrescriptionSection(
                 title = "Dieta y actividad",
                 lines = prescription.dietAndActivity,
                 headerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -100,7 +152,13 @@ fun PrescriptionContent(
             )
         }
 
-        Button(
+        if (!loading) {
+            OutlinedButton(
+                onClick = onReload,
+                modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)
+            ) { Text(if (error) "Reintentar" else "Actualizar") }
+        }
+        if (onAskNurse != null) Button(
             onClick = onAskNurse,
             modifier = Modifier
                 .fillMaxWidth()
@@ -194,11 +252,12 @@ private fun PrescriptionPreview() {
         // Datos ficticios tomados del prototipo, solo para la vista previa
         PrescriptionContent(
             prescription = PrescriptionInfo(
+                effectiveDate = "Vigente desde el 01/01/2026 10:00 (Madrid)",
                 dialysis = listOf("3 intercambios diarios", "Volumen de infusión: 2000 mL", "Permanencia: 4 horas"),
                 catheterCare = listOf("Lavar con agua y jabón neutro", "Proteger el orificio con apósito seco"),
                 dietAndActivity = listOf("Paseo diario de 30–45 minutos")
             ),
-            onAskNurse = {}
+            onAskNurse = {}, onReload = {}
         )
     }
 }
@@ -207,6 +266,6 @@ private fun PrescriptionPreview() {
 @Composable
 private fun PrescriptionEmptyPreview() {
     AppTheme {
-        PrescriptionContent(prescription = null, onAskNurse = {})
+        PrescriptionContent(prescription = null, onAskNurse = {}, onReload = {})
     }
 }

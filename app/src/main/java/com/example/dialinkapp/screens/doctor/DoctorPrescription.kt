@@ -23,7 +23,7 @@ import com.example.dialinkapp.data.Prescription
 import com.example.dialinkapp.data.PrescriptionForm
 import com.example.dialinkapp.screens.patient.FormErrorText
 import com.example.dialinkapp.screens.patient.FormSectionTitle
-import com.example.dialinkapp.screens.patient.recordLabel
+import com.example.dialinkapp.screens.patient.effectiveDateLabel
 import com.example.dialinkapp.ui.theme.Dimensions
 
 private val action = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)
@@ -131,7 +131,7 @@ private fun CurrentPrescription(state: PrescriptionState, model: PrescriptionVie
 
 @Composable
 private fun VersionMetadata(version: Prescription) {
-    Text("Vigente desde el ${recordLabel(version.effectiveAtMillis)} (Madrid)")
+    Text(effectiveDateLabel(version))
     Text("Autor · ${version.createdBy}", style = MaterialTheme.typography.bodyMedium)
 }
 
