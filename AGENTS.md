@@ -80,7 +80,7 @@ Esta estructura refleja la información comunicada por el equipo; verificarla co
 
 ## 3. Perfiles y funcionalidades
 
-- **Paciente**: acceso domiciliario, registro de constantes (peso, tensión arterial y otros campos según requisitos), registro de líquidos de diálisis, consulta de prescripción, historial, guías y formación, chat con enfermería, incidencias y citas.
+- **Paciente**: acceso domiciliario, registro de constantes (peso, tensión arterial y otros campos según requisitos), registro de líquidos de diálisis, consulta de prescripción, historial, guías y formación, asistente automático, orientación sobre incidencias y citas. GSTI excluye la mensajería con enfermería.
 - **Enfermería**: supervisión de pacientes asignados, revisión y validación de registros, recomendaciones, comunicación y escalado de incidencias.
 - **Nefrólogo**: panel de pacientes asignados, alertas escaladas, informes/evolución, gestión de pautas y citas, pre-alta hospitalaria.
 - No existe rol independiente de Cuidador. En el planteamiento académico un familiar puede ayudar al paciente usando su perfil. No presentar compartir credenciales como una solución segura para producción; un eventual acceso delegado formal requerirá diseño y autorización específicos.
@@ -285,7 +285,7 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - [T-19.5.2](T-19.5.2.md) muestra la próxima cita en Inicio y añade las rutas `appointments` y `appointment/{appointmentId}` en `PatientAppointments.kt`. Nunca pasar una ficha por la ruta. Usar `AppointmentsViewModel` con el UID de sesión y `patientId = null`. En `AppointmentList` y `AppointmentDetail`, `patient = null` identifica la consulta del propio paciente.
 - `loadNext()` deja la próxima cita en `detail`. Solo `READY` con `detail` nulo indica ausencia. Consultar al entrar, volver o actualizar y limpiar al pausar. Los días restantes son de calendario en Madrid. La tarjeta solo usa región activa en caso de error, para no competir con la confirmación de guardado.
 - La bandeja y el listado abren el mismo detalle. `AppointmentNoticeFeedback` solo se incluye si la pantalla anterior es la bandeja. El listado e Inicio nunca marcan avisos.
-- Probar con `PatientAppointmentsTest` y `PatientAppointmentScreenTest`. Para T-19.7 queda la integración con Auth y Firestore emulados. Antes hay que corregir `tests/AndroidPersistenceTest.kt`, que no compila desde T-19.6.
+- Probar con `PatientAppointmentsTest` y `PatientAppointmentScreenTest`. Para T-19.7 queda la integración con Auth y Firestore emulados.
 
 ### Guías educativas del paciente (M-03)
 
@@ -295,6 +295,14 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - Los enlaces se abren fuera de la aplicación con `LocalUriHandler`. Si ninguna aplicación puede abrirlos se ofrece «Reintentar». `PatientPlaceholderContent` sigue en `Guide.kt` porque lo usa Chat.
 - [M-03.1](M-03.1.md) corrige los textos tras la revisión de Javier. El líquido turbio indica acudir al hospital sin esperar respuesta telefónica y se separa del aspecto dudoso. No poder drenar o infundir se separa de la lentitud. Los consejos tras colocar el catéter van en su propio apartado. Mantener las mismas advertencias en las guías de catéter e incidencias y el aviso previo a los enlaces externos.
 - Probar con `GuideTest`, `GuideNavigationTest` y `PatientAccessibilityTest`.
+
+### Asistente automático del paciente (T-20.1 a T-20.3)
+
+- [T-20.1](T-20.1.md) y [T-20.2](T-20.2.md) recogen el diseño y la implementación. La ruta interna `Chat` abre «Asistente automático» desde la barra inferior, la opción y el icono de Inicio y «Abrir asistente automático» en la prescripción del paciente. Mantener Inicio justo debajo de un formulario nuevo de líquidos para que reciba la confirmación.
+- `data/AssistantQuestion.kt` contiene 17 preguntas en ocho categorías. Conservar en `remember` solo la lista ordenada de IDs de consulta, incluidas las repeticiones, hasta reiniciar o destruir la composición. Con T-19.5.2 integrada, `appointmentDetails` enlaza con el listado `appointments`, sin abrir un detalle ni marcar avisos.
+- [T-20.3](T-20.3.md) verificó el asistente en Pixel_8 con Auth y Firestore locales de `demo-dialink`. Con los demás modos desactivados, usar `$env:DIALINK_ASSISTANT_ONLY = '1'`, ejecutar `npm.cmd run test:android` y retirar la variable con `Remove-Item Env:DIALINK_ASSISTANT_ONLY`. Pasaron `patientJourney` y `assistantJourney`. Capturas al 100 % y al 200 % en `.cache/assistant`. Quedan pendientes la escucha y el foco reales de TalkBack.
+- Usar preguntas y respuestas locales predefinidas, sin texto libre, IA, persistencia, Firebase ni envío a profesionales. Explicar que nadie atiende la conversación, registrar datos no comunica urgencias y el asistente no sustituye al equipo. Reservar la comunicación real para una posible ampliación independiente del TFG.
+- Conservar las advertencias de M-03.1 y revisar clínicamente los textos antes de la entrega. No anticipar rutas de citas de T-19.5.2 ni alterar avisos.
 
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.

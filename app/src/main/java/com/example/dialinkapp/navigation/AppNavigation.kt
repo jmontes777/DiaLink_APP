@@ -41,6 +41,7 @@ import com.example.dialinkapp.screens.nurse.NurseState
 import com.example.dialinkapp.screens.nurse.NurseViewModel
 import com.example.dialinkapp.screens.nurse.ReferralDialog
 import com.example.dialinkapp.screens.patient.ChatScreen
+import com.example.dialinkapp.screens.patient.openAssistantDestination
 import com.example.dialinkapp.screens.patient.GuideDetailScreen
 import com.example.dialinkapp.screens.patient.GuideScreen
 import com.example.dialinkapp.screens.patient.HistoryDetailScreen
@@ -191,7 +192,9 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                         }
                         PrescriptionScreen(onBack = { navController.popBackStack() }) { modifier ->
                             CurrentPrescription(session.uid, modifier, notifications = notices.takeIf { fromInbox }) {
-                                navController.navigate(PATIENT_CHAT_ROUTE) { launchSingleTop = true }
+                                if (navController.currentBackStackEntry == entry) {
+                                    navController.openAssistantDestination(PATIENT_CHAT_ROUTE)
+                                }
                             }
                         }
                     }
@@ -211,7 +214,7 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                     ) { entry ->
                         GuideDetailScreen(navController, entry.arguments?.getString("guideId"))
                     }
-                    composable("Chat") { ChatScreen(navController) }
+                    composable(PATIENT_CHAT_ROUTE) { ChatScreen(navController) }
                 }
                 UserRole.NURSE -> {
                     val model = checkNotNull(nurseModel)

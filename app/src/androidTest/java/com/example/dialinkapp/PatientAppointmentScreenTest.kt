@@ -95,6 +95,7 @@ class PatientAppointmentScreenTest {
                                 if (inbox.select(it)) nav.navigate("Prescription")
                             }
                         }
+                        composable(PATIENT_CHAT_ROUTE) { ChatScreen(nav) }
                         composable("Prescription") { androidx.compose.material3.Text("Pauta ficticia") }
                         patientAppointmentScreens(nav, "patient", inbox) { reader() }
                     }
@@ -253,5 +254,25 @@ class PatientAppointmentScreenTest {
         tap("Ver pauta vigente")
         compose.onNodeWithText("Pauta ficticia").assertIsDisplayed()
         assertEquals(2, marked.size)
+    }
+
+    @Test fun assistantOpensAppointmentsWithoutMarkingNotices() {
+        start(2f)
+        compose.onNodeWithContentDescription("Abrir asistente automático").performClick()
+        val entry = assistantQuestions.single { it.id == "appointmentDetails" }
+        for (label in listOf(entry.category.title, entry.question, "Ver mis citas")) {
+            if (label == "Ver mis citas") compose.onNodeWithText(entry.answer).assertIsDisplayed()
+            val button = hasText(label) and hasClickAction()
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(button)
+            compose.onNode(button).performClick()
+            compose.waitForIdle()
+        }
+        show("Programada")
+        readOnly()
+        back()
+        compose.runOnIdle { assertEquals(PATIENT_CHAT_ROUTE, nav.currentDestination?.route) }
+        // El asistente no conserva la conversación al salir de la pantalla.
+        compose.onNodeWithText(ASSISTANT_NOTICE).assertIsDisplayed()
+        assertTrue(marked.isEmpty())
     }
 }

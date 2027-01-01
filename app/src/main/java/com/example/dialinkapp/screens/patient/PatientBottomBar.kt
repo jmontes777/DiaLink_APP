@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.example.dialinkapp.R
@@ -39,10 +40,10 @@ fun PatientBottomBar(
         Triple("Inicio", rememberVectorPainter(Icons.Rounded.Home), PATIENT_HOME_ROUTE),
         Triple("Historial", painterResource(R.drawable.ic_history), PATIENT_HISTORY_ROUTE),
         Triple("Guías", painterResource(R.drawable.ic_menu_book), PATIENT_GUIDE_ROUTE),
-        Triple("Chat", painterResource(R.drawable.ic_chat_info), PATIENT_CHAT_ROUTE)
+        Triple("Asistente automático", painterResource(R.drawable.ic_chat_info), PATIENT_CHAT_ROUTE)
     )
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth < 300.dp * LocalDensity.current.fontScale) 2 else 4
+        val columns = if (maxWidth < 440.dp * LocalDensity.current.fontScale) 2 else 4
         NavigationBar {
             Column {
                 items.chunked(columns).forEach { group ->
@@ -73,7 +74,7 @@ private fun RowScope.PatientBarItem(
             }
         },
         icon = { Icon(painter = icon, contentDescription = null) },
-        label = { Text(text = label, style = MaterialTheme.typography.labelMedium) }
+        label = { Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center) }
     )
 }
 
