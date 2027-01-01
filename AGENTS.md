@@ -244,6 +244,14 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - Abrir la vigente sin pasar ficha ni versión a la ruta. Marcar solo el aviso pulsado tras obtener una pauta del servidor. Si es posterior, indicarlo. Reintentar el marcado sin ocultar el tratamiento. Al salir de la sesión o pasar a segundo plano, cancelar las escuchas y limpiar la selección y los resultados.
 - En T-18.5.6 usar el modo `DIALINK_PRESCRIPTION_ONLY` de T-18.3. Incluye la ampliación de `readPrescriptionJourney` y `notificationPages` al 200 %. Pendiente de ejecución y revisión visual.
 
+### Guías educativas del paciente (M-03)
+
+- [M-03](M-03.md) sustituye la pantalla provisional de Guías por un listado con `LazyColumn` y el detalle `GuideDetail/{guideId}`. El contenido es fijo y está en `data/Guide.kt`. No usa Firebase ni ViewModel. Un identificador desconocido muestra un mensaje y permite volver.
+- Los textos son resúmenes propios de las fuentes enlazadas y las ilustraciones `img_guide_*` son propias. No copiar textos ni imágenes de Rioja Salud, cuyo aviso legal exige autorización por escrito. Enlazar sin sugerir que la fuente, el SAS o el hospital aprueban DiaLink.
+- Al añadir o cambiar contenido, comprobar la fuente y mostrarla en `resources`. No indicar cantidades, productos ni cambios de tratamiento. Mantener el aviso de que la guía no sustituye al equipo sanitario y de que la aplicación no atiende urgencias.
+- Los enlaces se abren fuera de la aplicación con `LocalUriHandler`. Si ninguna aplicación puede abrirlos se ofrece «Reintentar». `PatientPlaceholderContent` sigue en `Guide.kt` porque lo usa Chat.
+- Probar con `GuideTest`, `GuideNavigationTest` y `PatientAccessibilityTest`.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.

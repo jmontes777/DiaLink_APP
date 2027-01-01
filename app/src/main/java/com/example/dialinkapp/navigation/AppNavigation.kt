@@ -37,10 +37,12 @@ import com.example.dialinkapp.screens.nurse.NurseState
 import com.example.dialinkapp.screens.nurse.NurseViewModel
 import com.example.dialinkapp.screens.nurse.ReferralDialog
 import com.example.dialinkapp.screens.patient.ChatScreen
+import com.example.dialinkapp.screens.patient.GuideDetailScreen
 import com.example.dialinkapp.screens.patient.GuideScreen
 import com.example.dialinkapp.screens.patient.HistoryDetailScreen
 import com.example.dialinkapp.screens.patient.HistoryScreen
 import com.example.dialinkapp.screens.patient.HomePatient
+import com.example.dialinkapp.screens.patient.PATIENT_GUIDE_DETAIL_ROUTE
 import com.example.dialinkapp.screens.patient.PATIENT_HISTORY_DETAIL_ROUTE
 import com.example.dialinkapp.screens.patient.PATIENT_HOME_ROUTE
 import com.example.dialinkapp.screens.patient.PrescriptionScreen
@@ -182,6 +184,13 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                         HistoryDetailScreen(navController, entry.arguments?.getString("dailyRecordId"))
                     }
                     composable("Guide") { GuideScreen(navController) }
+                    // Detalle de una guía: recibe solo su identificador (M-03)
+                    composable(
+                        "$PATIENT_GUIDE_DETAIL_ROUTE/{guideId}",
+                        arguments = listOf(navArgument("guideId") { type = NavType.StringType })
+                    ) { entry ->
+                        GuideDetailScreen(navController, entry.arguments?.getString("guideId"))
+                    }
                     composable("Chat") { ChatScreen(navController) }
                 }
                 UserRole.NURSE -> {

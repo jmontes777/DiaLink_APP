@@ -1,0 +1,17 @@
+<!-- Ilustración propia de DiaLinkApp: plato equilibrado y paseo -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="100dp"
+    android:viewportWidth="320"
+    android:viewportHeight="160">
+    <path android:fillColor="#D9EEEA" android:pathData="M0,0h320v160h-320z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M116,80m-54,0a54,54 0 1 1 108,0a54,54 0 1 1 -108,0"/>
+    <path android:strokeColor="#187976" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M116,80m-54,0a54,54 0 1 1 108,0a54,54 0 1 1 -108,0"/>
+    <path android:fillColor="#A9D5B2" android:pathData="M116,80v-40a40,40 0 0 1 0,80z"/>
+    <path android:fillColor="#F2C98A" android:pathData="M116,80v-40a40,40 0 0 0 -40,40z"/>
+    <path android:fillColor="#E5A9A2" android:pathData="M116,80h-40a40,40 0 0 0 40,40z"/>
+    <path android:strokeColor="#003D3B" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M36,34v92M28,34v20a8,8 0 0 0 16,0v-20"/>
+    <path android:strokeColor="#003D3B" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M196,34v92M196,34c12,6 12,34 0,42"/>
+    <path android:fillColor="#187976" android:pathData="M260,38m-11,0a11,11 0 1 1 22,0a11,11 0 1 1 -22,0"/>
+    <path android:strokeColor="#187976" android:strokeWidth="9" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M260,60l-4,34l-16,30M256,94l18,14l4,20M258,66l-18,14M260,66l18,14"/>
+</vector>
