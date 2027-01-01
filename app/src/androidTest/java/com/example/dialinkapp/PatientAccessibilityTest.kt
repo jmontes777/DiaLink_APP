@@ -32,6 +32,7 @@ import com.example.dialinkapp.data.DailyRecord
 import com.example.dialinkapp.data.DailyRecordOption
 import com.example.dialinkapp.data.Exchange
 import com.example.dialinkapp.screens.patient.ChatScreen
+import com.example.dialinkapp.screens.patient.GuideDetailScreen
 import com.example.dialinkapp.screens.patient.GuideScreen
 import com.example.dialinkapp.screens.patient.HistoryDetailScreen
 import com.example.dialinkapp.screens.patient.HistoryContent
@@ -160,6 +161,8 @@ class PatientAccessibilityTest {
                             }
                             "chat" -> ChatScreen(nav)
                             "guide" -> GuideScreen(nav)
+                            "guideDetail" -> GuideDetailScreen(nav, "incidents")
+                            "guideMissing" -> GuideDetailScreen(nav, "unknown")
                         }
                     }
                 }
@@ -194,12 +197,34 @@ class PatientAccessibilityTest {
             compose.onNodeWithText("Preguntar a enfermería").performScrollTo()
                 .assertIsDisplayed().assertHeightIsAtLeast(56.dp)
 
-            for ((placeholder, title) in listOf("chat" to "Habla con tu equipo de enfermería",
-                "guide" to "Materiales para cuidarte en casa")) {
-                compose.runOnIdle { screen = placeholder }
-                backIsReachable()
-                compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+            compose.runOnIdle { screen = "chat" }
+            backIsReachable()
+            compose.onNodeWithText("Habla con tu equipo de enfermería").performScrollTo().assertIsDisplayed()
+
+            compose.runOnIdle { screen = "guide" }
+            backIsReachable()
+            for (title in listOf("Diálisis peritoneal en casa", "Higiene y cuidado del catéter",
+                "Alimentación y hábitos saludables", "Posibles incidencias", "Vídeos y recursos")) {
+                findInList(title)
             }
+
+            compose.runOnIdle { screen = "guideDetail" }
+            backIsReachable()
+            findInList("DiaLinkApp no avisa a tu equipo")
+            findInList("Registrar un dato no es pedir ayuda")
+            findInList("Acude al hospital sin demora")
+            findInList("El líquido drenado está turbio")
+            findInList("Contacta de inmediato con tu unidad")
+            findInList("No sustituye las indicaciones")
+            findInList("No los apliques sin consultarlo")
+            findInList("Posibles incidencias durante la diálisis peritoneal")
+            compose.onNodeWithText("Posibles incidencias durante la diálisis peritoneal", substring = true)
+                .assertHeightIsAtLeast(56.dp)
+            findInList("Teléfono único de emergencias 112")
+
+            compose.runOnIdle { screen = "guideMissing" }
+            backIsReachable()
+            findInList("No se ha encontrado esta guía")
         }
     }
 }
