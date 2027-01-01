@@ -1,0 +1,13 @@
+<!-- Ilustración propia de DiaLinkApp: libro abierto y vídeo -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="100dp"
+    android:viewportWidth="320"
+    android:viewportHeight="160">
+    <path android:fillColor="#D9EEEA" android:pathData="M0,0h320v160h-320z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M36,44c22,-10 44,-8 62,4c18,-12 40,-14 62,-4v76c-22,-10 -44,-8 -62,4c-18,-12 -40,-14 -62,-4z"/>
+    <path android:strokeColor="#187976" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M36,44c22,-10 44,-8 62,4c18,-12 40,-14 62,-4v76c-22,-10 -44,-8 -62,4c-18,-12 -40,-14 -62,-4zM98,48v76"/>
+    <path android:strokeColor="#8FC7D9" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M50,62c12,-4 24,-3 36,2M50,80c12,-4 24,-3 36,2M50,98c12,-4 24,-3 36,2M110,64c12,-5 24,-6 36,-2M110,82c12,-5 24,-6 36,-2M110,100c12,-5 24,-6 36,-2"/>
+    <path android:fillColor="#187976" android:pathData="M196,40h84a10,10 0 0 1 10,10v60a10,10 0 0 1 -10,10h-84a10,10 0 0 1 -10,-10v-60a10,10 0 0 1 10,-10z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M226,60l34,20l-34,20z"/>
+</vector>

@@ -1,0 +1,19 @@
+<!-- Ilustración propia de DiaLinkApp: manos limpias y apósito del catéter -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="100dp"
+    android:viewportWidth="320"
+    android:viewportHeight="160">
+    <path android:fillColor="#D9EEEA" android:pathData="M0,0h320v160h-320z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M52,20h100c-8,30 -8,44 2,66c4,14 6,40 4,74h-112c-2,-34 0,-60 4,-74c10,-22 10,-36 2,-66z"/>
+    <path android:strokeColor="#187976" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M52,20c8,30 8,44 -2,66c-4,14 -6,40 -4,74M152,20c-8,30 -8,44 2,66c4,14 6,40 4,74"/>
+    <path android:fillColor="#187976" android:pathData="M100,54m-4,0a4,4 0 1 1 8,0a4,4 0 1 1 -8,0"/>
+    <path android:fillColor="#E0F2E3" android:pathData="M106,80h32a6,6 0 0 1 6,6v28a6,6 0 0 1 -6,6h-32a6,6 0 0 1 -6,-6v-28a6,6 0 0 1 6,-6z"/>
+    <path android:strokeColor="#216E39" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M106,80h32a6,6 0 0 1 6,6v28a6,6 0 0 1 -6,6h-32a6,6 0 0 1 -6,-6v-28a6,6 0 0 1 6,-6z"/>
+    <path android:strokeColor="#003D3B" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M122,100c0,24 -30,20 -30,46"/>
+    <path android:fillColor="#8FC7D9" android:pathData="M236,28c16,20 26,33 26,47a26,26 0 0 1 -52,0c0,-14 10,-27 26,-47z"/>
+    <path android:strokeColor="#003D3B" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M236,28c16,20 26,33 26,47a26,26 0 0 1 -52,0c0,-14 10,-27 26,-47z"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M224,76l9,9l17,-19"/>
+    <path android:strokeColor="#187976" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M200,124c12,-10 24,10 36,0s24,10 36,0"/>
+    <path android:strokeColor="#187976" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M200,140c12,-10 24,10 36,0s24,10 36,0"/>
+</vector>

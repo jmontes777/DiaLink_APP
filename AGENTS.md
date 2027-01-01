@@ -287,6 +287,15 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - La bandeja y el listado abren el mismo detalle. `AppointmentNoticeFeedback` solo se incluye si la pantalla anterior es la bandeja. El listado e Inicio nunca marcan avisos.
 - Probar con `PatientAppointmentsTest` y `PatientAppointmentScreenTest`. Para T-19.7 queda la integración con Auth y Firestore emulados. Antes hay que corregir `tests/AndroidPersistenceTest.kt`, que no compila desde T-19.6.
 
+### Guías educativas del paciente (M-03)
+
+- [M-03](M-03.md) sustituye la pantalla provisional de Guías por un listado con `LazyColumn` y el detalle `GuideDetail/{guideId}`. El contenido es fijo y está en `data/Guide.kt`. No usa Firebase ni ViewModel. Un identificador desconocido muestra un mensaje y permite volver.
+- Los textos son resúmenes propios de las fuentes enlazadas y las ilustraciones `img_guide_*` son propias. No copiar textos ni imágenes de Rioja Salud, cuyo aviso legal exige autorización por escrito. Enlazar sin sugerir que la fuente, el SAS o el hospital aprueban DiaLink.
+- Al añadir o cambiar contenido, comprobar la fuente y mostrarla en `resources`. No indicar cantidades, productos ni cambios de tratamiento. Mantener el aviso de que la guía no sustituye al equipo sanitario y de que la aplicación no atiende urgencias.
+- Los enlaces se abren fuera de la aplicación con `LocalUriHandler`. Si ninguna aplicación puede abrirlos se ofrece «Reintentar». `PatientPlaceholderContent` sigue en `Guide.kt` porque lo usa Chat.
+- [M-03.1](M-03.1.md) corrige los textos tras la revisión de Javier. El líquido turbio indica acudir al hospital sin esperar respuesta telefónica y se separa del aspecto dudoso. No poder drenar o infundir se separa de la lentitud. Los consejos tras colocar el catéter van en su propio apartado. Mantener las mismas advertencias en las guías de catéter e incidencias y el aviso previo a los enlaces externos.
+- Probar con `GuideTest`, `GuideNavigationTest` y `PatientAccessibilityTest`.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.

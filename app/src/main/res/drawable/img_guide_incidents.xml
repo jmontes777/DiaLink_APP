@@ -1,0 +1,17 @@
+<!-- Ilustración propia de DiaLinkApp: señal de aviso, bolsa de drenaje y teléfono -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="100dp"
+    android:viewportWidth="320"
+    android:viewportHeight="160">
+    <path android:fillColor="#D9EEEA" android:pathData="M0,0h320v160h-320z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M46,30h52a8,8 0 0 1 8,8v64a16,16 0 0 1 -16,16h-36a16,16 0 0 1 -16,-16v-64a8,8 0 0 1 8,-8z"/>
+    <path android:fillColor="#D8CBAE" android:pathData="M38,58h68v44a16,16 0 0 1 -16,16h-36a16,16 0 0 1 -16,-16z"/>
+    <path android:strokeColor="#003D3B" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M46,30h52a8,8 0 0 1 8,8v64a16,16 0 0 1 -16,16h-36a16,16 0 0 1 -16,-16v-64a8,8 0 0 1 8,-8zM72,118v22"/>
+    <path android:fillColor="#FFF0D5" android:pathData="M166,40l42,76h-84z"/>
+    <path android:strokeColor="#8A5100" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M166,40l42,76h-84z"/>
+    <path android:strokeColor="#8A5100" android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M166,66v24M166,103v1"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M238,24h40a8,8 0 0 1 8,8v96a8,8 0 0 1 -8,8h-40a8,8 0 0 1 -8,-8v-96a8,8 0 0 1 8,-8z"/>
+    <path android:strokeColor="#187976" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M238,24h40a8,8 0 0 1 8,8v96a8,8 0 0 1 -8,8h-40a8,8 0 0 1 -8,-8v-96a8,8 0 0 1 8,-8zM252,124h12"/>
+    <path android:strokeColor="#187976" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M246,60c0,20 12,32 26,36M246,60l8,-6l6,10l-6,6M272,96l2,-10l-10,-4l-5,5"/>
+</vector>

@@ -1,0 +1,17 @@
+<!-- Ilustración propia de DiaLinkApp: bolsa de líquido, línea y abdomen con catéter -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="100dp"
+    android:viewportWidth="320"
+    android:viewportHeight="160">
+    <path android:fillColor="#D9EEEA" android:pathData="M0,0h320v160h-320z"/>
+    <path android:strokeColor="#003D3B" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M70,146V20H120"/>
+    <path android:strokeColor="#003D3B" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M50,146H90"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M96,28h48a8,8 0 0 1 8,8v48a14,14 0 0 1 -14,14h-36a14,14 0 0 1 -14,-14v-48a8,8 0 0 1 8,-8z"/>
+    <path android:fillColor="#8FC7D9" android:pathData="M88,52h64v32a14,14 0 0 1 -14,14h-36a14,14 0 0 1 -14,-14z"/>
+    <path android:strokeColor="#187976" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M96,28h48a8,8 0 0 1 8,8v48a14,14 0 0 1 -14,14h-36a14,14 0 0 1 -14,-14v-48a8,8 0 0 1 8,-8z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M206,20h70c-6,28 -6,44 2,64c4,14 4,40 2,76h-78c-2,-36 -2,-62 2,-76c8,-20 8,-36 2,-64z"/>
+    <path android:strokeColor="#187976" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M206,20c6,28 6,44 -2,64c-4,14 -4,40 -2,76M276,20c-6,28 -6,44 2,64c4,14 4,40 2,76"/>
+    <path android:strokeColor="#187976" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M120,98v14c0,30 60,34 76,14c10,-12 18,-18 30,-18"/>
+    <path android:fillColor="#187976" android:pathData="M226,98h20v20h-20z"/>
+</vector>
