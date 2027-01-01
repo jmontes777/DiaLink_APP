@@ -250,6 +250,13 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - Verificación local superada. El marcado concurrente exige un único escritor. El segundo cliente puede encontrar el aviso leído o recibir `permission-denied` al intentar sobrescribirlo. Su reintento debe terminar sin escribir y conservar exactamente la fecha del servidor. Mantener las reglas de marcado único.
 - Quedan pendientes la escucha real con TalkBack y la pérdida de respuesta de un marcado ya enviado. Siguen pendientes para T-23 la vinculación opcional de `prescriptionVersionId` y el rechazo de fechas futuras en las reglas de intercambios.
 
+### Modelo y reglas locales de citas (T-19.2)
+
+- [T-19.1](T-19.1.md) y [T-19.2](T-19.2.md) definen `patients/{patientId}/appointments/{appointmentId}`. Exigir ficha activada y vínculo recíproco activo. Solo nefrología asignada gestiona. Enfermería asignada y paciente vinculado solo consultan.
+- Crear en futuro y editar únicamente mientras tanto la fecha anterior como la nueva sean futuras. Una cita `SCHEDULED` puede cancelarse incluso vencida o marcarse realizada desde la hora prevista. Nunca cerrar automáticamente, reabrir ni borrar. Conservar `CANCELLED` y `COMPLETED`.
+- En la futura transacción comparar `expectedRevisionId` con la revisión leída. Conservar petición e identificadores al reintentar. Alta, edición y cancelación exigen un aviso nuevo `users/{uid}/notifications/appointment_{appointmentId}_{revisionId}` con `sourceId` igual al ID de cita. La realización no genera aviso. Marcar en el futuro por clave completa, sin alterar los avisos de pauta.
+- Quedan pendientes repositorio, bandeja mixta, ViewModel y pantallas. Mostrar fecha, hora de Madrid y días restantes en Inicio. Desde incidencias abiertas reutilizar el formulario general sin resolver la incidencia. G2 es conceptual. Probar reglas con `npm.cmd test` solo en `demo-dialink`. Reglas e índice sin publicar.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.

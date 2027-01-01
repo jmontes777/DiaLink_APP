@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
   addDoc, collection, deleteDoc, deleteField, doc, documentId, getDocFromServer, getDocsFromServer,
-  endAt, orderBy, query, runTransaction, serverTimestamp, setDoc, setLogLevel, startAt, Timestamp, updateDoc, where, writeBatch,
+  endAt, limit, orderBy, query, runTransaction, serverTimestamp, setDoc, setLogLevel, startAt, Timestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 
 // Solo se admite el proyecto de demostración iniciado por npm test.
@@ -915,7 +915,7 @@ function publish(db, data, id = fileId('alice'), copy = data, uid = id === fileI
   return batch.commit();
 }
 
-async function newPrescriptionFile(id) {
+async function newLinkedFile(id) {
   await environment.withSecurityRulesDisabled(context =>
     Promise.all([
       setDoc(doc(context.firestore(), 'patients', id), { ...team, uid: id, accountActivated: true }),
@@ -963,7 +963,7 @@ test('Pautas · acceso por perfil, ficha activa y asignación vigente', async ()
 
 test('Pautas · campos obligatorios, tipos, autor y fecha', async () => {
   const id = 'invalidPrescription';
-  await newPrescriptionFile(id);
+  await newLinkedFile(id);
   const data = prescription(ids.v1);
   for (const key of Object.keys(data)) {
     const partial = { ...data };
@@ -981,7 +981,7 @@ test('Pautas · campos obligatorios, tipos, autor y fecha', async () => {
 
 test('Pautas · trío atómico, versiones encadenadas e historial inmutable', async () => {
   const id = 'atomicPrescription';
-  await newPrescriptionFile(id);
+  await newLinkedFile(id);
   const db = clients.doctor;
   const { current, versions } = prescriptionRefs(db, id);
   const first = prescription(ids.v1);
@@ -1009,7 +1009,7 @@ test('Pautas · trío atómico, versiones encadenadas e historial inmutable', as
 
 test('Pautas · solo una edición concurrente puede suceder a la misma versión', async () => {
   const id = 'concurrentPrescription';
-  await newPrescriptionFile(id);
+  await newLinkedFile(id);
   await publish(clients.doctor, prescription(ids.base), id);
   const results = await Promise.allSettled([ids.a, ids.b].map(key =>
     publish(environment.authenticatedContext('doctor').firestore(), prescription(key, ids.base), id)));
@@ -1056,7 +1056,7 @@ test('Líquidos · vigencia al inicio, cambio de pauta y conservación de la tom
 
 test('Avisos · exigir las tres escrituras, destinatario, vínculo y campos exactos', async () => {
   const id = 'noticeAtomic';
-  await newPrescriptionFile(id);
+  await newLinkedFile(id);
   const db = clients.doctor;
   const { current, versions } = prescriptionRefs(db, id);
   const data = prescription(ids.first);
@@ -1096,7 +1096,7 @@ test('Avisos · exigir las tres escrituras, destinatario, vínculo y campos exac
 
 test('Avisos · transacción, lectura privada, marcado único y reintento tras edición', async () => {
   const id = 'noticeRetry';
-  await newPrescriptionFile(id);
+  await newLinkedFile(id);
   const db = clients.doctor;
   const patient = environment.authenticatedContext(id).firestore();
   const { current, versions } = prescriptionRefs(db, id);
@@ -1150,4 +1150,190 @@ test('Avisos · transacción, lectura privada, marcado único y reintento tras e
   assert.equal(latest.versionId, ids.second);
   assert.deepEqual((await getDocFromServer(noticeRef(patient, id, ids.second))).data(),
     { ...notice(edit, id), createdAt: latest.effectiveAt });
+});
+
+// Citas · cada escenario tiene su propia ficha y bandeja.
+const futureVisit = Timestamp.fromMillis(Date.now() + 86400000);
+const pastVisit = Timestamp.fromMillis(Date.now() - 86400000);
+
+async function appointmentCase() {
+  const patientId = crypto.randomUUID();
+  await newLinkedFile(patientId);
+  const patient = environment.authenticatedContext(patientId).firestore();
+  const id = crypto.randomUUID();
+  const ref = db => doc(db, 'patients', patientId, 'appointments', id);
+  const inbox = db => collection(db, 'users', patientId, 'notifications');
+  const key = revision => 'appointment_' + id + '_' + revision;
+  const create = (author = 'doctor') => ({
+    scheduledAt: futureVisit, reason: 'Consulta', location: 'Sala A', notes: '',
+    createdBy: author, createdAt: serverTimestamp(), status: 'SCHEDULED',
+    updatedBy: author, updatedAt: serverTimestamp(), revisionId: crypto.randomUUID(),
+  });
+  const change = (fields = {}) => ({
+    updatedBy: 'doctor', updatedAt: serverTimestamp(), revisionId: crypto.randomUUID(), ...fields,
+  });
+  const event = type => ({
+    type: 'APPOINTMENT_' + type, patientId, sourceId: id, createdAt: serverTimestamp(), readAt: null,
+  });
+  function save(data, type, db = clients.doctor, override = {}, noticeId = key(data.revisionId)) {
+    const batch = writeBatch(db);
+    if (type === 'CREATED') batch.set(ref(db), data);
+    else batch.update(ref(db), data);
+    if (type) batch.set(doc(inbox(db), noticeId), { ...event(type), ...override });
+    return batch.commit();
+  }
+  const assign = fields => environment.withSecurityRulesDisabled(ctx =>
+    updateDoc(doc(ctx.firestore(), 'patients', patientId), fields));
+  return { patientId, patient, ref, inbox, key, create, change, event, save, assign };
+}
+
+test('Citas · perfiles, consulta por ficha, vínculo y reasignación', async () => {
+  const { patientId, patient, ref, create, save, change, assign } = await appointmentCase();
+  for (const uid of ['guest', 'alice', 'nurse', 'nextDoctor', 'inactiveDoctor']) {
+    await denied(save(create(uid), 'CREATED', clients[uid]));
+  }
+  await save(create(), 'CREATED');
+  for (const db of [patient, clients.doctor, clients.nurse]) {
+    assert.ok((await getDocFromServer(ref(db))).exists());
+    assert.equal((await getDocsFromServer(query(ref(db).parent, where('status', '==', 'SCHEDULED'),
+      where('scheduledAt', '>=', Timestamp.now()), orderBy('scheduledAt'), limit(1)))).size, 1);
+  }
+  for (const db of [clients.guest, clients.alice, clients.nextNurse, clients.nextDoctor, clients.noProfile]) {
+    await denied(getDocFromServer(ref(db)));
+    await denied(getDocsFromServer(ref(db).parent));
+  }
+  for (const [db, updatedBy] of [[patient, patientId], [clients.nurse, 'nurse']]) {
+    await denied(save(change({ updatedBy, notes: 'Cambio' }), 'UPDATED', db));
+  }
+  await assign({ nurseId: 'nextNurse', nephrologistId: 'nextDoctor' });
+  await denied(getDocFromServer(ref(clients.nurse)));
+  await denied(getDocFromServer(ref(clients.doctor)));
+  await denied(save(change({ notes: 'Cambio' }), 'UPDATED'));
+  await getDocFromServer(ref(clients.nextNurse));
+  await save(change({ updatedBy: 'nextDoctor', notes: 'Cambio' }), 'UPDATED', clients.nextDoctor);
+  await assign({ nephrologistId: 'inactiveDoctor' });
+  await denied(getDocFromServer(ref(clients.inactiveDoctor)));
+  await denied(save(change({ updatedBy: 'inactiveDoctor', notes: 'Cambio' }), 'UPDATED', clients.inactiveDoctor));
+  await assign({ ...team, accountActivated: false });
+  await denied(getDocFromServer(ref(patient)));
+  await denied(getDocFromServer(ref(clients.nurse)));
+  await assign({ accountActivated: true });
+  await environment.withSecurityRulesDisabled(ctx =>
+    updateDoc(doc(ctx.firestore(), 'users', patientId), { active: false }));
+  await denied(save(change({ notes: 'Otro' }), 'UPDATED'));
+  await denied(getDocFromServer(ref(patient)));
+  await environment.withSecurityRulesDisabled(ctx =>
+    updateDoc(doc(ctx.firestore(), 'users', patientId), { active: true }));
+  await assign({ ...team, uid: 'bob' });
+  await denied(getDocFromServer(ref(patient)));
+  await denied(getDocFromServer(ref(clients.doctor)));
+  await denied(save(change({ notes: 'Otro' }), 'UPDATED'));
+});
+
+test('Citas · esquema, autoría, marcas, edición futura, revisión y cancelación anticipada', async () => {
+  const { patientId, patient, ref, inbox, create, change, save } = await appointmentCase();
+  for (const invalid of [
+    { scheduledAt: pastVisit }, { scheduledAt: 123 }, { reason: '  ' }, { location: '\u200b' },
+    { reason: 'a'.repeat(201) }, { location: 'a'.repeat(201) }, { notes: 'a'.repeat(1001) },
+    { notes: null }, { createdBy: 'nurse' }, { updatedBy: 'nurse' }, { revisionId: 'bad' },
+    { createdAt: pastVisit }, { updatedAt: pastVisit }, { status: 'COMPLETED' }, { patientId: 'other' },
+  ]) await denied(save({ ...create(), ...invalid }, 'CREATED'));
+  const initial = create();
+  await save(initial, 'CREATED');
+  await denied(deleteDoc(ref(clients.doctor)));
+  for (const fields of [{}, { scheduledAt: pastVisit }, { notes: 'x', createdBy: 'nurse' },
+    { notes: 'x', createdAt: pastVisit }, { notes: deleteField() }, { notes: 'x', revisionId: initial.revisionId }]) {
+    await denied(save(change(fields), 'UPDATED'));
+  }
+  const edit = change({ reason: 'a'.repeat(200), location: 'b'.repeat(200), notes: 'c'.repeat(1000) });
+  await save(edit, 'UPDATED');
+  await denied(save(change({ revisionId: initial.revisionId, notes: 'Repetida' }), 'UPDATED'));
+  await denied(save(change({ status: 'COMPLETED' })));
+  await denied(save(change({ status: 'CANCELLED', notes: 'Cambio' }), 'CANCELLED'));
+  await save(change({ status: 'CANCELLED' }), 'CANCELLED');
+  await denied(save(change({ status: 'SCHEDULED' }), 'UPDATED'));
+  assert.equal((await getDocFromServer(ref(patient))).data().status, 'CANCELLED');
+  assert.equal((await getDocsFromServer(query(inbox(patient), where('patientId', '==', patientId)))).size, 3);
+});
+
+test('Citas · vencida, cancelación tardía y realización sin aviso', async () => {
+  for (const status of ['COMPLETED', 'CANCELLED']) {
+    const { patientId, patient, ref, inbox, create, change, save } = await appointmentCase();
+    await environment.withSecurityRulesDisabled(ctx =>
+      setDoc(ref(ctx.firestore()), { ...create(), scheduledAt: pastVisit }));
+    await denied(save(change({ scheduledAt: futureVisit }), 'UPDATED'));
+    const update = change({ status });
+    await denied(save(update, 'UPDATED'));
+    if (status === 'COMPLETED') {
+      await denied(save(update, 'COMPLETED'));
+      await denied(save({ ...update, reason: 'Cambio' }));
+      await save(update);
+    } else {
+      await denied(save(update));
+      await save(update, 'CANCELLED');
+    }
+    assert.equal((await getDocsFromServer(query(inbox(patient), where('patientId', '==', patientId)))).size, status === 'COMPLETED' ? 0 : 1);
+    assert.equal((await getDocFromServer(ref(patient))).data().status, status);
+    await denied(save(change({ status: 'SCHEDULED', scheduledAt: futureVisit }), 'UPDATED'));
+    await denied(deleteDoc(ref(clients.doctor)));
+  }
+});
+
+test('Citas · atomicidad, claves y marcado único de avisos', async () => {
+  const { patientId, patient, ref, inbox, key, create, change, save, event } = await appointmentCase();
+  const db = clients.doctor;
+  const data = create();
+  const name = key(data.revisionId);
+  const notice = doc(inbox(db), name);
+  await denied(setDoc(ref(db), data));
+  await denied(setDoc(notice, event('CREATED')));
+  const wrongRecipient = writeBatch(db);
+  wrongRecipient.set(ref(db), data);
+  wrongRecipient.set(doc(db, 'users', 'alice', 'notifications', name), event('CREATED'));
+  await denied(wrongRecipient.commit());
+  const duplicate = writeBatch(db);
+  duplicate.set(ref(db), data);
+  duplicate.set(notice, event('CREATED'));
+  duplicate.set(doc(inbox(db), key(crypto.randomUUID())), event('CREATED'));
+  await denied(duplicate.commit());
+  for (const invalid of [{ type: 'APPOINTMENT_UPDATED' }, { patientId: 'file-alice' },
+    { sourceId: crypto.randomUUID() }, { readAt: serverTimestamp() }, { createdAt: pastVisit },
+    { reason: 'Texto' }, { type: 'PRESCRIPTION_CREATED' }]) {
+    await denied(save(data, 'CREATED', db, invalid));
+  }
+  await denied(save(data, 'CREATED', db, {}, key(crypto.randomUUID())));
+  assert.equal((await getDocFromServer(ref(patient))).exists(), false);
+  assert.equal((await getDocsFromServer(query(inbox(patient), where('patientId', '==', patientId)))).size, 0);
+  await save(data, 'CREATED');
+  await denied(setDoc(notice, event('CREATED')));
+  await denied(setDoc(doc(inbox(db), key(crypto.randomUUID())), event('UPDATED')));
+  await denied(updateDoc(ref(db), change({ notes: 'Sin aviso' })));
+  await denied(getDocFromServer(notice));
+  const own = doc(inbox(patient), name);
+  assert.equal((await getDocFromServer(own)).data().type, 'APPOINTMENT_CREATED');
+  await updateDoc(own, { readAt: serverTimestamp() });
+  await denied(updateDoc(own, { readAt: serverTimestamp() }));
+  await denied(deleteDoc(own));
+});
+
+test('Citas · dos ediciones con la misma revisión de partida solo confirman una', async () => {
+  const { patientId, patient, ref, inbox, create, save, change, event, key } = await appointmentCase();
+  const original = create();
+  await save(original, 'CREATED');
+  const db = clients.doctor;
+  const edit = notes => {
+    const data = change({ notes });
+    return runTransaction(db, async tx => {
+      const current = (await tx.get(ref(db))).data();
+      if (current.revisionId !== original.revisionId) return false;
+      tx.update(ref(db), data);
+      tx.set(doc(inbox(db), key(data.revisionId)), event('UPDATED'));
+      return true;
+    });
+  };
+  const results = await Promise.all([edit('A'), edit('B')]);
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal((await getDocFromServer(ref(patient))).data().notes, results[0] ? 'A' : 'B');
+  const notices = query(inbox(patient), where('patientId', '==', patientId));
+  assert.equal((await getDocsFromServer(notices)).size, 2);
 });
