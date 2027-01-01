@@ -3,6 +3,12 @@ package com.example.dialinkapp
 import android.graphics.Bitmap
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.performScrollToIndex
+import com.example.dialinkapp.data.assistantQuestions
+import com.example.dialinkapp.data.ASSISTANT_NOTICE
+import com.example.dialinkapp.data.EMERGENCY_NOTICE
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
@@ -61,7 +67,8 @@ import com.example.dialinkapp.data.PrescriptionForm
 import com.example.dialinkapp.repository.AppointmentResult
 import com.example.dialinkapp.repository.prepareAppointment
 import kotlinx.coroutines.async
-import com.example.dialinkapp.data.PrescriptionNotice
+import com.example.dialinkapp.data.PatientNotice
+import com.example.dialinkapp.data.NoticeType
 import com.example.dialinkapp.screens.patient.NotificationsScreen
 import com.example.dialinkapp.screens.patient.NotificationsViewModel
 import com.example.dialinkapp.screens.patient.Bell
@@ -462,7 +469,11 @@ class AndroidPersistenceTest {
                 check(repo.loadDailyRecords().isEmpty())
             }
 
-            compose.onNodeWithText("Registrar constantes").performClick()
+            if (args.getString("assistant") == "1") {
+                compose.onNode(hasText("Asistente automático") and isSelectable()).performClick()
+                askAssistant("recordVitals")
+                assistantClick("Registrar constantes")
+            } else compose.onNodeWithText("Registrar constantes").performClick()
             waitFor("Registro de constantes")
             fields[0].performScrollTo().performTextInput("72,5")
             fields[1].performScrollTo().performTextInput("120")
@@ -514,7 +525,13 @@ class AndroidPersistenceTest {
                 expectDenied { repo.saveExchange("denied", "foreign", start, end, 1, 100.5, "CLEAR") }
             }
             // Desde el acceso independiente se eligen las constantes de forma manual.
-            click("Registrar líquido")
+            if (args.getString("assistant") == "1") {
+                val card = hasText("Asistente automático") and hasAnyAncestor(hasScrollToIndexAction())
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Asistente automático"))
+                compose.onNode(card).performClick()
+                askAssistant("recordExchange")
+                assistantClick("Registrar líquido")
+            } else click("Registrar líquido")
             waitFor("Fecha de constantes")
             click("Fecha de constantes · Seleccionar fecha")
             compose.onNodeWithText("Hoy").performClick()
@@ -554,6 +571,172 @@ class AndroidPersistenceTest {
                     auth.signOut()
                 }
             }
+        }
+    }
+
+    private fun assistantClick(label: String) {
+        val button = hasText(label) and hasClickAction()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(button)
+        compose.onNode(button).assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+    }
+
+    private fun askAssistant(id: String) {
+        val entry = assistantQuestions.single { it.id == id }
+        waitFor("Asistente automático")
+        assistantClick(entry.category.title)
+        assistantClick(entry.question)
+        compose.onNodeWithText(entry.answer).assertIsDisplayed()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun assistantJourney() = withLocalFirebase { auth, db ->
+        val args = InstrumentationRegistry.getArguments()
+        var scale by mutableFloatStateOf(1f)
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 560.dp)) then
+                DeviceConfigurationOverride.FontScale(scale)) { AppTheme { AppNavigation() } }
+        }
+        fun login(key: String, panel: String) {
+            waitFor("Iniciar sesión")
+            val fields = compose.onAllNodes(hasSetTextAction())
+            fields[0].performTextReplacement(checkNotNull(args.getString(key)))
+            fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+            click("Entrar")
+            waitFor(panel)
+        }
+        fun logout() {
+            compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+            waitFor("Iniciar sesión")
+            check(auth.currentUser == null)
+        }
+        fun back() = compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        fun open() {
+            waitFor("Panel de Paciente")
+            compose.onNodeWithContentDescription("Abrir asistente automático")
+                .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+            waitFor("Ningún profesional")
+        }
+        fun shot(name: String) = capture(name, "assistant")
+        val list = compose.onNode(hasScrollToIndexAction())
+        fun checkText(text: String, nextRow: Int, name: String) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { check(it(layouts)) }
+            check(!layouts.single().hasVisualOverflow)
+            if (scale == 2f) {
+                list.performScrollToIndex(nextRow)
+                list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -400f) }
+                shot("fin-$name-200")
+            }
+        }
+        login("email", "Panel de Paciente")
+        open()
+        for (size in listOf(1f, 2f)) {
+            compose.runOnIdle { scale = size }
+            val suffix = (100 * size).toInt()
+            for (label in listOf("Inicio","Historial","Guías","Asistente automático")) {
+                compose.onNode(hasText(label) and isSelectable()).assertIsDisplayed()
+                    .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            }
+            compose.onNodeWithText(ASSISTANT_NOTICE).assertIsDisplayed()
+            shot("inicio-$suffix")
+            checkText(ASSISTANT_NOTICE, 1, "inicio")
+            list.performScrollToIndex(1)
+            compose.onNodeWithText(EMERGENCY_NOTICE).assertIsDisplayed()
+            shot("urgencias-$suffix")
+            checkText(EMERGENCY_NOTICE, 2, "urgencias")
+            list.performScrollToIndex(2)
+            shot("accesos-$suffix")
+            assistantClick(assistantQuestions.single { it.id == "cloudyFluid" }.question)
+            shot("turbio-$suffix")
+            checkText(assistantQuestions.single { it.id == "cloudyFluid" }.answer, 6, "turbio")
+            assistantClick("Otra consulta")
+            askAssistant("exitSiteCare")
+            shot("respuesta-$suffix")
+            checkText(assistantQuestions.single { it.id == "exitSiteCare" }.answer, 8, "respuesta")
+            list.performScrollToIndex(6)
+            shot("pregunta-$suffix")
+            list.performScrollToIndex(5)
+            shot("conversacion-$suffix")
+            assistantClick("Reiniciar conversación")
+            compose.onNodeWithText(ASSISTANT_NOTICE).assertIsDisplayed()
+        }
+        compose.runOnIdle { scale = 1f }
+        askAssistant("viewPrescription")
+        assistantClick("Ver prescripción")
+        waitFor("Solución de prueba")
+        click("Abrir asistente automático")
+        waitFor("Ningún profesional")
+        back()
+        waitFor("Panel de Paciente")
+        list.performScrollToNode(hasText("Registrar líquido"))
+        compose.onNodeWithText("Registrar líquido").performClick()
+        waitFor("Fecha de constantes")
+        click("Fecha de constantes · Seleccionar fecha")
+        compose.onNodeWithText("Hoy").performClick()
+        click("Fecha y hora")
+        compose.onNodeWithText(" · 1", substring = true).performClick()
+        waitFor("Intercambios diarios: 5")
+        compose.onNodeWithText("Volumen").performScrollTo().performTextInput("321,5")
+        click("Consultar pauta vigente")
+        waitFor("Solución de prueba")
+        click("Abrir asistente automático")
+        askAssistant("recordExchange")
+        assistantClick("Registrar líquido")
+        waitFor("Hora de inicio")
+        compose.onNodeWithText("Volumen").performScrollTo().assert(hasText("321,5"))
+        back()
+        open()
+        val notices = db.collection("users/${auth.currentUser!!.uid}/notifications").whereEqualTo("patientId", "patient001")
+        fun read() = runBlocking { notices.get(Source.SERVER).await().documents.single().getTimestamp("readAt") }
+        check(read() == null)
+        askAssistant("findNotices")
+        assistantClick("Ver avisos")
+        waitFor("Nueva pauta disponible")
+        check(read() == null)
+        assistantClick("Ver pauta vigente")
+        waitFor("Solución de prueba")
+        compose.waitUntil(15000) { read() != null }
+        back()
+        waitFor("Solo pendientes")
+        back()
+        waitFor("Ningún profesional")
+        askAssistant("contactTeam")
+        compose.onNodeWithText("Inicio").performClick()
+        waitFor("Panel de Paciente")
+        logout()
+        for ((key, panel) in listOf("doctorEmail" to "Panel de Nefrología", "nurseEmail" to "Panel de Enfermería")) {
+            login(key, panel)
+            compose.onNodeWithText("Asistente automático", substring = true, ignoreCase = true).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Abrir asistente automático").assertDoesNotExist()
+            if (key == "doctorEmail") {
+                compose.onNodeWithText("Cerrar sesión").assertIsDisplayed().assertIsEnabled().performClick()
+                waitFor("Iniciar sesión")
+                check(auth.currentUser == null)
+            } else logout()
+        }
+        login("email", "Panel de Paciente")
+        open()
+        list.performScrollToIndex(4)
+        compose.onNodeWithText("Elige una categoría").assertIsDisplayed()
+        askAssistant("findGuides")
+        val activity = compose.activity
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        try {
+            check(automation.setRotation(1))
+            compose.waitUntil(15000) { activity.isDestroyed }
+            compose.activityRule.scenario.onActivity { it.setContent { AppTheme { AppNavigation() } } }
+            compose.waitUntil(30000) {
+                compose.onAllNodesWithText("Panel de Paciente").fetchSemanticsNodes().isNotEmpty() ||
+                    compose.onAllNodesWithText(ASSISTANT_NOTICE).fetchSemanticsNodes().isNotEmpty()
+            }
+            if (compose.onAllNodesWithText("Panel de Paciente").fetchSemanticsNodes().isNotEmpty()) open()
+            list.performScrollToIndex(4)
+            compose.onNodeWithText("Elige una categoría").assertIsDisplayed()
+            shot("horizontal")
+        } finally {
+            automation.setRotation(-2)
         }
     }
 
@@ -1296,7 +1479,7 @@ class AndroidPersistenceTest {
         val repo = FirestoreRepo()
         val current = runBlocking { checkNotNull(repo.readCurrentPrescription(uid, null)) }
         val ref = db.document("users/$uid/notifications/prescription_${current.versionId}")
-        val notice = PrescriptionNotice(current.versionId, current.effectiveAtMillis, false, true)
+        val notice = PatientNotice(ref.id, NoticeType.PRESCRIPTION_UPDATED, current.versionId, current.effectiveAtMillis, true)
         var cut = true
         val model = compose.runOnUiThread {
             NotificationsViewModel(uid, listen = { _, _, _, receive -> receive(listOf(notice)) },
@@ -1461,7 +1644,7 @@ class AndroidPersistenceTest {
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 560.dp)) then
                 DeviceConfigurationOverride.FontScale(scale)) {
-                AppTheme { NotificationsScreen(model, {}, {}) }
+                AppTheme { NotificationsScreen(model, {}, onOpen = {}) }
             }
         }
         fun scroll(label: String) {
@@ -1569,7 +1752,7 @@ class AndroidPersistenceTest {
         select("Ver prescripción")
         checkCurrent()
         shot("08-paciente")
-        compose.onNodeWithText("Preguntar a enfermería").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Abrir asistente automático").performScrollTo().assertIsDisplayed()
             .assertHeightIsAtLeast(56.dp)
         shot("09-indicaciones")
         runBlocking { db.disableNetwork().await() }
@@ -1645,7 +1828,7 @@ class AndroidPersistenceTest {
         waitFor("Ficha del paciente")
         click("Pauta de diálisis")
         checkCurrent()
-        compose.onNodeWithText("Preguntar a enfermería").assertDoesNotExist()
+        compose.onNodeWithText("Abrir asistente automático").assertDoesNotExist()
         shot("12-enfermeria")
         compose.onNodeWithText("Pacientes").performClick()
         waitFor("Buscar")

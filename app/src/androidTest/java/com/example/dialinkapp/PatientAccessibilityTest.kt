@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -86,12 +87,14 @@ class PatientAccessibilityTest {
             compose.runOnIdle { scale = fontScale; screen = "home" }
             compose.onNodeWithContentDescription("Cerrar sesión")
                 .assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
-            for (label in listOf("Inicio", "Historial", "Guías", "Chat")) {
-                compose.onNodeWithText(label).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            for (label in listOf("Inicio", "Historial", "Guías", "Asistente automático")) {
+                compose.onNode(hasText(label) and !hasAnyAncestor(hasScrollToIndexAction()))
+                    .assertIsDisplayed().assertHeightIsAtLeast(48.dp)
             }
-            for (option in listOf("Registrar constantes", "Registrar líquido", "Chat con enfermería")) {
+            for (option in listOf("Registrar constantes", "Registrar líquido", "Asistente automático")) {
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(option))
-                compose.onNodeWithText(option).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                compose.onNode(hasText(option) and hasAnyAncestor(hasScrollToIndexAction()))
+                    .assertIsDisplayed().assertHeightIsAtLeast(48.dp)
             }
             for (form in listOf("vitals", "liquid")) {
                 compose.runOnIdle { screen = form }
@@ -128,7 +131,7 @@ class PatientAccessibilityTest {
         compose.onNodeWithText("Reintentar").assertIsDisplayed()
     }
 
-    // Historial, evolución, detalle, prescripción, chat y guías con datos ficticios en memoria (sin Firebase).
+    // Historial, evolución, detalle, prescripción, asistente y guías con datos ficticios en memoria (sin Firebase).
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun otherPatientScreensStayReadableAtAllFontScales() {
@@ -194,12 +197,13 @@ class PatientAccessibilityTest {
 
             compose.runOnIdle { screen = "prescription" }
             backIsReachable()
-            compose.onNodeWithText("Preguntar a enfermería").performScrollTo()
+            compose.onNodeWithText("Abrir asistente automático").performScrollTo()
                 .assertIsDisplayed().assertHeightIsAtLeast(56.dp)
 
             compose.runOnIdle { screen = "chat" }
             backIsReachable()
-            compose.onNodeWithText("Habla con tu equipo de enfermería").performScrollTo().assertIsDisplayed()
+            findInList("Ningún profesional atiende esta conversación")
+            findInList("Registrar un dato no es pedir ayuda")
 
             compose.runOnIdle { screen = "guide" }
             backIsReachable()

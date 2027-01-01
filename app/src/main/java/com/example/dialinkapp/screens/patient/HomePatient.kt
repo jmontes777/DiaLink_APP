@@ -65,7 +65,7 @@ private val patientOptions = listOf(
     PatientOption("Ver prescripción", R.drawable.ic_prescriptions, "Prescription"),
     PatientOption("Ver historial", R.drawable.ic_history, PATIENT_HISTORY_ROUTE),
     PatientOption("Guías y formación", R.drawable.ic_menu_book, PATIENT_GUIDE_ROUTE),
-    PatientOption("Chat con enfermería", R.drawable.ic_chat_info, PATIENT_CHAT_ROUTE)
+    PatientOption("Asistente automático", R.drawable.ic_chat_info, PATIENT_CHAT_ROUTE)
 )
 
 // Altura mínima de los botones de la cuadrícula; crecen si el texto lo necesita
@@ -119,7 +119,7 @@ internal fun HomePatient(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_chat_info),
-                            contentDescription = "Abrir chat con enfermería"
+                            contentDescription = "Abrir asistente automático"
                         )
                     }
                     IconButton(onClick = onSignOut, modifier = Modifier.size(Dimensions.minTouchTarget)) {

@@ -96,7 +96,7 @@ internal fun CurrentPrescription(
     modifier: Modifier = Modifier,
     patient: AssignedPatient? = null,
     notifications: NotificationsViewModel? = null,
-    onAskNurse: (() -> Unit)? = null
+    onOpenAssistant: (() -> Unit)? = null
 ) {
     val model = currentPrescriptionModel(uid, patient)
     val state = model.state.observeAsState(CurrentPrescriptionState.Loading).value
@@ -111,7 +111,7 @@ internal fun CurrentPrescription(
         onRetryRead = if (opened?.failed == true) {
             { notifications.prescriptionLoaded(state) }
         } else null,
-        onAskNurse = onAskNurse,
+        onOpenAssistant = onOpenAssistant,
         modifier = modifier,
         patientName = patient?.let { "${it.name} ${it.surname} · ${it.id}" },
         loading = state == CurrentPrescriptionState.Loading,
@@ -123,7 +123,7 @@ internal fun CurrentPrescription(
 @Composable
 internal fun PrescriptionContent(
     prescription: PrescriptionInfo?,
-    onAskNurse: (() -> Unit)?,
+    onOpenAssistant: (() -> Unit)?,
     modifier: Modifier = Modifier,
     patientName: String? = null,
     loading: Boolean = false,
@@ -184,8 +184,8 @@ internal fun PrescriptionContent(
                 modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)
             ) { Text(if (error) "Reintentar" else "Actualizar") }
         }
-        if (onAskNurse != null) Button(
-            onClick = onAskNurse,
+        if (onOpenAssistant != null) Button(
+            onClick = onOpenAssistant,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = Dimensions.buttonHeight),
@@ -201,7 +201,7 @@ internal fun PrescriptionContent(
                 modifier = Modifier.size(Dimensions.iconMedium)
             )
             Spacer(modifier = Modifier.width(Dimensions.spacingSmall))
-            Text(text = "Preguntar a enfermería", style = MaterialTheme.typography.labelLarge)
+            Text(text = "Abrir asistente automático", style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -283,7 +283,7 @@ private fun PrescriptionPreview() {
                 catheterCare = listOf("Lavar con agua y jabón neutro", "Proteger el orificio con apósito seco"),
                 dietAndActivity = listOf("Paseo diario de 30–45 minutos")
             ),
-            onAskNurse = {}, onReload = {}
+            onOpenAssistant = {}, onReload = {}
         )
     }
 }
@@ -292,6 +292,6 @@ private fun PrescriptionPreview() {
 @Composable
 private fun PrescriptionEmptyPreview() {
     AppTheme {
-        PrescriptionContent(prescription = null, onAskNurse = {}, onReload = {})
+        PrescriptionContent(prescription = null, onOpenAssistant = {}, onReload = {})
     }
 }

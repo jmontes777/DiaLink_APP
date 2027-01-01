@@ -22,6 +22,7 @@ const appointmentOnly = process.env.DIALINK_APPOINTMENT_ONLY === '1';
 const doctorOnly = process.env.DIALINK_DOCTOR_ONLY === '1';
 const prescriptionOnly = process.env.DIALINK_PRESCRIPTION_ONLY === '1';
 const liquidOnly = process.env.DIALINK_LIQUID_ONLY === '1';
+const assistantOnly = process.env.DIALINK_ASSISTANT_ONLY === '1';
 const admissionOnly = process.env.DIALINK_ADMISSION_ONLY === '1';
 const activationOnly = process.env.DIALINK_ACTIVATION_ONLY === '1';
 assert.ok(!firebaseOnly || doctorOnly);
@@ -106,7 +107,7 @@ const recordsOnly = process.env.DIALINK_RECORDS_ONLY === '1';
 // M-01: modo independiente para el historial del paciente (solo lectura).
 const historyOnly = process.env.DIALINK_HISTORY_ONLY === '1';
 assert.ok([recordsOnly, historyOnly, doctorOnly, prescriptionOnly, liquidOnly, admissionOnly, activationOnly,
-  appointmentOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
+  assistantOnly, appointmentOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
 assert.ok(!appointmentOnly || !firebaseOnly, 'La prueba de FirestoreRepo requiere el AVD');
 const secondDoctor = doctorOnly ? await account() : null;
 const doctorApp = doctorOnly ? initializeApp({ projectId, apiKey: 'demo-dialink-only' }, 'doctor-test') : null;
@@ -299,6 +300,7 @@ try {
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
   const journeys = firebaseOnly ? [] : appointmentOnly ? ['appointmentPersistence']
     : activationOnly ? ['activationJourney', 'registerDoctor', 'registerNurse']
+    : assistantOnly ? ['patientJourney', 'assistantJourney']
     : liquidOnly ? ['patientJourney', 'liquidJourney']
     : prescriptionOnly ? ['prescriptionJourney', 'readPrescriptionJourney', 'notificationPages',
         'notificationOffline', 'notificationLive']
@@ -323,7 +325,7 @@ try {
         await batch.commit();
       });
     }
-    if (journey === 'liquidJourney') {
+    if (journey === 'liquidJourney' || journey === 'assistantJourney') {
       originalRecords = await snapshot();
       const old = Object.values(originalRecords).filter(item => item.exchangeNumber);
       assert.equal(old.length, 1);
@@ -333,13 +335,17 @@ try {
         const db = context.firestore();
         const batch = writeBatch(db);
         const first = {
-          versionId: 'five', previousVersionId: null, createdBy: doctor.uid,
+          versionId: assistantOnly ? randomUUID() : 'five', previousVersionId: null, createdBy: doctor.uid,
           effectiveAt: Timestamp.fromMillis(Date.now() - 172800000), exchangesPerDay: 5,
           infusionVolumeMl: 1500, solutionType: 'Solución de prueba', dwellHours: 2,
         };
-        for (const path of ['prescriptions/current', 'prescriptionVersions/five']) {
+        for (const path of ['prescriptions/current', 'prescriptionVersions/' + first.versionId]) {
           batch.set(doc(db, 'patients/patient001/' + path), first);
         }
+        if (assistantOnly) batch.set(doc(db, 'users', patient.uid, 'notifications', 'prescription_' + first.versionId), {
+          type: 'PRESCRIPTION_CREATED', patientId: 'patient001', sourceId: first.versionId,
+          createdAt: first.effectiveAt, readAt: null
+        });
         await batch.commit();
       });
     }
@@ -347,13 +353,20 @@ try {
     if (prescriptionOnly) adb('shell', 'am', 'force-stop', 'com.example.dialinkapp');
     const args = ['shell', 'am', 'instrument', '-w', '-e', 'class',
       `com.example.dialinkapp.AndroidPersistenceTest#${journey}`, '-e', 'email', patient.email,
+      ...(assistantOnly ? ['-e', 'assistant', '1'] : []),
       '-e', 'nurseEmail', nurse.email, '-e', 'doctorEmail', doctor.email, '-e', 'otherUid', other.uid,
       ...(doctorOnly ? ['-e', 'secondDoctorEmail', secondDoctor.email] : []),
       '-e', 'teamEmail', teamNurse.email, '-e', 'emptyEmail', emptyNurse.email,
       '-e', 'inactiveEmail', inactiveNurse.email, '-e', 'otherEmail', other.email];
     const result = activationOnly ? await runActivation(journey, args) : adb(...args, '-e', 'password', password,
       'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
-    if (admissionOnly || activationOnly || prescriptionOnly || liquidOnly) {
+    if (assistantOnly) {
+      console.log('TalkBack:', adb('shell', 'pm', 'list', 'packages', 'talkback').trim() || 'ausente');
+      if (journey === 'assistantJourney' && adb('shell', 'ls', '/sdcard/Android/data/com.example.dialinkapp/files').includes('assistant')) {
+        adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/assistant', resolve('.cache'));
+      }
+    }
+    if (assistantOnly || admissionOnly || activationOnly || prescriptionOnly || liquidOnly) {
       // Evitar volcados del árbol de Compose con campos o códigos.
       console.log(result.split('\n').filter(line => /AndroidPersistenceTest\.kt:\d+|OK \(1 test\)/.test(line)).join('\n'));
     } else console.log(result.replaceAll(password, '[oculto]').replace(/[\w-]+@example\.invalid/g, '[ficticio]'));
@@ -365,7 +378,7 @@ try {
         if (location) console.log(location[0]);
       }
     }
-    if (prescriptionOnly && !result.includes('OK (1 test)')) {
+    if ((assistantOnly || prescriptionOnly) && !result.includes('OK (1 test)')) {
       const diagnostic = result.match(/[\w.]+(?:Exception|Error)|Process crashed|Process died|INSTRUMENTATION_\w+|Tests run: \d+|Time: [\d.]+/g);
       console.log('Instrumentación', result.length, diagnostic?.slice(0, 10));
     }
@@ -431,6 +444,9 @@ try {
       console.log(panel);
       assert.match(panel, /OK \(2 tests\)/);
     }
+  } else if (assistantOnly) {
+    assert.deepEqual(await snapshot(), originalRecords);
+    console.log('Registros conservados. Capturas en .cache/assistant.');
   } else if (liquidOnly) {
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/liquid', resolve('.cache'));
     const after = await snapshot();
