@@ -11,7 +11,8 @@ import com.example.dialinkapp.data.AdmissionReceipt
 import com.example.dialinkapp.data.NurseOption
 import com.example.dialinkapp.data.PendingPatient
 import com.example.dialinkapp.data.Prescription
-import com.example.dialinkapp.data.PrescriptionNotice
+import com.example.dialinkapp.data.PatientNotice
+import com.example.dialinkapp.data.NoticeType
 import com.google.firebase.firestore.MetadataChanges
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -64,6 +65,21 @@ import java.util.UUID
 internal enum class AppointmentResult { SAVED, ALREADY_APPLIED, CONFLICT }
 
 private val appointmentUuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
+// La revisión de una cita forma parte de la clave, no del contenido del aviso.
+internal fun parseNotice(
+    id: String, type: String, source: String, createdAtMillis: Long, unread: Boolean
+): PatientNotice {
+    require(appointmentUuid.matches(source))
+    val notice = PatientNotice(id, NoticeType.valueOf(type), source, createdAtMillis, unread)
+    val revision = notice.revisionId
+    if (revision == null) {
+        require(id == "prescription_$source")
+    } else {
+        require(appointmentUuid.matches(revision) && id == "appointment_${source}_$revision")
+    }
+    return notice
+}
 
 // Llamar una sola vez al confirmar. El reintento conserva la petición completa.
 internal fun prepareAppointment(
@@ -523,20 +539,15 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
     private fun notifications(uid: String) = FirebaseFirestore.getInstance()
         .collection("users").document(uid).collection("notifications")
 
-    private fun DocumentSnapshot.notice(): PrescriptionNotice {
-        val source = checkNotNull(getString("sourceId"))
-        check(id == "prescription_$source" && contains("readAt"))
-        val created = when (getString("type")) {
-            "PRESCRIPTION_CREATED" -> true
-            "PRESCRIPTION_UPDATED" -> false
-            else -> error("Tipo de aviso desconocido")
-        }
-        return PrescriptionNotice(source, timeMillis("createdAt"), created, getTimestamp("readAt") == null)
+    private fun DocumentSnapshot.notice(): PatientNotice {
+        check(contains("readAt"))
+        return parseNotice(id, checkNotNull(getString("type")), checkNotNull(getString("sourceId")),
+            timeMillis("createdAt"), getTimestamp("readAt") == null)
     }
 
     // Cancelar la tarea retira también la escucha aunque la validación aún esté en curso.
     suspend fun listenNotifications(
-        uid: String, pending: Boolean, limit: Int, onResult: (List<PrescriptionNotice>?) -> Unit
+        uid: String, pending: Boolean, limit: Int, onResult: (List<PatientNotice>?) -> Unit
     ): Unit = coroutineScope {
         val owner = verifiedOwner()
         check(owner.uid == uid)
@@ -571,13 +582,15 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
         }
     }
 
-    suspend fun markNotificationRead(uid: String, sourceId: String) {
+    suspend fun markNotificationRead(uid: String, notice: PatientNotice) {
         check(authenticatedUid() == uid)
-        val ref = notifications(uid).document("prescription_$sourceId")
+        val ref = notifications(uid).document(notice.noticeId)
         FirebaseFirestore.getInstance().runTransaction { transaction ->
             check(authenticatedUid() == uid)
             // Si otro dispositivo se adelantó, conservar su fecha.
-            if (transaction.get(ref).notice().unread) {
+            val stored = transaction.get(ref).notice()
+            check(stored.type == notice.type && stored.sourceId == notice.sourceId)
+            if (stored.unread) {
                 transaction.update(ref, "readAt", FieldValue.serverTimestamp())
             }
         }.await()

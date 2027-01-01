@@ -18,13 +18,6 @@ internal data class Prescription(
         }
 }
 
-internal data class PrescriptionNotice(
-    val sourceId: String,
-    val createdAtMillis: Long,
-    val isNewPrescription: Boolean,
-    val unread: Boolean
-)
-
 internal data class Publication(
     val versionId: String,
     val previousVersionId: String?,

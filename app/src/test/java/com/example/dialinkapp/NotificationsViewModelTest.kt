@@ -4,7 +4,15 @@ import androidx.arch.core.executor.ArchTaskExecutor
 import androidx.arch.core.executor.TaskExecutor
 import com.example.dialinkapp.data.Prescription
 import com.example.dialinkapp.data.PrescriptionForm
-import com.example.dialinkapp.data.PrescriptionNotice
+import com.example.dialinkapp.data.PatientNotice
+import com.example.dialinkapp.data.NoticeType.*
+import com.example.dialinkapp.data.Appointment
+import com.example.dialinkapp.data.AppointmentStatus
+import com.example.dialinkapp.data.AppointmentDraft
+import com.example.dialinkapp.repository.FirestoreRepo
+import com.example.dialinkapp.screens.appointments.AppointmentsViewModel
+import com.example.dialinkapp.screens.appointments.AppointmentLoad
+import com.example.dialinkapp.screens.appointments.AppointmentsState
 import com.example.dialinkapp.screens.patient.*
 import kotlinx.coroutines.*
 import org.junit.After
@@ -15,11 +23,11 @@ import org.junit.Test
 class NotificationsViewModelTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val requests = mutableListOf<Pair<Boolean, Int>>()
-    private val results = mutableListOf<(List<PrescriptionNotice>?) -> Unit>()
+    private val results = mutableListOf<(List<PatientNotice>?) -> Unit>()
     private val marked = mutableListOf<String>()
     private var removed = 0
-    private val old = PrescriptionNotice("old", 100, true, true)
-    private val latest = PrescriptionNotice("latest", 200, false, true)
+    private val old = PatientNotice("prescription_old", PRESCRIPTION_CREATED, "old", 100, true)
+    private val latest = PatientNotice("prescription_latest", PRESCRIPTION_UPDATED, "latest", 200, true)
     private val loaded = CurrentPrescriptionState.Loaded(
         Prescription("latest", "old", "doctor", 200, PrescriptionForm())
     )
@@ -42,7 +50,7 @@ class NotificationsViewModelTest {
         }, mark = { uid, source ->
             assertEquals("patient", uid)
             if (fail) error("Sin conexión")
-            marked.add(source)
+            marked.add(source.noticeId)
         })
         model.start()
         model.showInbox()
@@ -58,7 +66,7 @@ class NotificationsViewModelTest {
     fun pendingOutsidePageAndLiveReplacement() {
         assertEquals(listOf(true to 1, false to 20), requests)
         results[0](listOf(old))
-        val page = List(20) { latest.copy(sourceId = it.toString(), unread = false) }
+        val page = List(20) { latest.copy(noticeId = "prescription_$it", sourceId = it.toString(), unread = false) }
         results[1](page)
         assertEquals(Bell.PENDING, model.bell.value)
         assertTrue(inbox.hasMore)
@@ -104,7 +112,7 @@ class NotificationsViewModelTest {
         assertTrue(marked.isEmpty())
         model.prescriptionLoaded(loaded)
         model.prescriptionLoaded(loaded)
-        assertEquals(listOf("old"), marked)
+        assertEquals(listOf(old.noticeId), marked)
     }
 
     @Test
@@ -117,7 +125,7 @@ class NotificationsViewModelTest {
         fail = false
         model.prescriptionLoaded(loaded)
         assertFalse(checkNotNull(model.opened.value).notice.unread)
-        assertEquals(listOf("old"), marked)
+        assertEquals(listOf(old.noticeId), marked)
     }
 
     @Test
@@ -145,5 +153,85 @@ class NotificationsViewModelTest {
         assertEquals(Inbox(), inbox)
         assertFalse(model.select(old))
         assertTrue(marked.isEmpty())
+    }
+
+    private val first = PatientNotice("appointment_a_r1", APPOINTMENT_CREATED, "a", 150, true)
+    private val update = PatientNotice("appointment_a_r2", APPOINTMENT_UPDATED, "a", 300, true)
+    private val appointment = Appointment("patient001", "a", AppointmentDraft(500, "Consulta", "Sala"),
+        AppointmentStatus.CANCELLED, "doctor", 150, "doctor", 400, "r3")
+    private val ready = AppointmentsState(AppointmentLoad.READY, detail = appointment)
+
+    @Test
+    fun mixedInboxKeepsServerOrderAndFiltersByReadState() {
+        val mixed = listOf(update, latest.copy(unread = false), first, old)
+        results[1](mixed)
+        assertEquals(mixed, inbox.notices)
+        model.filter(true)
+        assertEquals(true to 20, requests.last())
+        results.last()(mixed.filter { it.unread })
+        assertEquals(listOf(update, first, old), inbox.notices)
+        assertFalse(model.select(first))
+        assertNull(model.selectAppointment(old))
+        assertNull(model.opened.value)
+    }
+
+    @Test
+    fun onlyChosenRevisionAfterSuccessfulAppointmentRead() {
+        results[1](listOf(update, first))
+        model.appointmentLoaded(ready)
+        assertEquals("appointment/a", model.selectAppointment(first))
+        model.hideInbox()
+        model.prescriptionLoaded(loaded)
+        model.appointmentLoaded(AppointmentsState(AppointmentLoad.ERROR))
+        model.appointmentLoaded(AppointmentsState(AppointmentLoad.DENIED))
+        model.appointmentLoaded(AppointmentsState(AppointmentLoad.READY))
+        model.appointmentLoaded(ready.copy(detail = appointment.copy(appointmentId = "b")))
+        assertTrue(marked.isEmpty())
+        assertTrue(model.opened.value!!.notice.unread)
+        model.appointmentLoaded(ready)
+        model.appointmentLoaded(ready)
+        assertEquals(listOf(first.noticeId), marked)
+    }
+
+    @Test
+    fun detailUsesSessionAndOnlyMarksWhenOpenedFromInbox() {
+        val reader = AppointmentsViewModel("patient", null, FirestoreRepo(), scope,
+            read = { uid, id, patientId ->
+                assertEquals("patient", uid)
+                assertEquals(first.sourceId, id)
+                assertNull(patientId)
+                appointment
+            })
+        reader.openAppointment(first.sourceId)
+        model.appointmentLoaded(reader.state.value!!)
+        assertTrue(marked.isEmpty())
+        reader.clear()
+
+        results[1](listOf(update, first))
+        val route = checkNotNull(model.selectAppointment(first))
+        reader.openAppointment(route.substringAfter('/'))
+        val state = reader.state.value!!
+        assertNotEquals(first.revisionId, state.detail!!.revisionId)
+        model.appointmentLoaded(state)
+        assertEquals(listOf(first.noticeId), marked)
+    }
+
+    @Test
+    fun completedAppointmentAllowsRetryUntilSessionEnds() {
+        results[1](listOf(update))
+        model.selectAppointment(update)
+        val completed = ready.copy(detail = appointment.copy(status = AppointmentStatus.COMPLETED))
+        fail = true
+        model.appointmentLoaded(completed)
+        assertTrue(model.opened.value!!.failed && model.opened.value!!.notice.unread)
+        fail = false
+        model.appointmentLoaded(completed)
+        assertEquals(listOf(update.noticeId), marked)
+        model.selectAppointment(update)
+        model.stop()
+        model.appointmentLoaded(completed)
+        assertNull(model.opened.value)
+        assertEquals(Inbox(), inbox)
+        assertEquals(listOf(update.noticeId), marked)
     }
 }

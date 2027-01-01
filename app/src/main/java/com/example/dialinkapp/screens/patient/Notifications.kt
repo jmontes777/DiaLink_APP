@@ -16,7 +16,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import com.example.dialinkapp.data.PrescriptionNotice
+import com.example.dialinkapp.data.PatientNotice
+import com.example.dialinkapp.data.NoticeType
+import com.example.dialinkapp.screens.appointments.AppointmentsState
 import com.example.dialinkapp.ui.theme.Dimensions
 
 private const val NOTICE_ERROR = "No se han podido comprobar los avisos"
@@ -40,7 +42,9 @@ internal fun NotificationBell(bell: Bell, onClick: () -> Unit) {
 
 @Composable
 internal fun NotificationsScreen(
-    model: NotificationsViewModel, onBack: () -> Unit, onOpen: (PrescriptionNotice) -> Unit
+    model: NotificationsViewModel, onBack: () -> Unit,
+    onAppointment: ((String) -> Unit)? = null,
+    onOpen: (PatientNotice) -> Unit
 ) {
     val inbox = model.inbox.observeAsState(Inbox()).value
     val position = rememberLazyListState()
@@ -62,8 +66,13 @@ internal fun NotificationsScreen(
                     Text("Solo pendientes", Modifier.padding(start = Dimensions.spacingSmall))
                 }
             }
-            items(inbox.notices, key = { it.sourceId }) { notice ->
-                NoticeCard(notice) { onOpen(notice) }
+            items(inbox.notices, key = { it.noticeId }) { notice ->
+                val action: (() -> Unit)? = when {
+                    notice.revisionId == null -> ({ onOpen(notice) })
+                    onAppointment != null -> ({ model.selectAppointment(notice)?.let(onAppointment) })
+                    else -> null
+                }
+                NoticeCard(notice, action)
             }
             item {
                 when {
@@ -86,7 +95,7 @@ internal fun NotificationsScreen(
 }
 
 @Composable
-private fun NoticeCard(notice: PrescriptionNotice, onOpen: () -> Unit) {
+private fun NoticeCard(notice: PatientNotice, onOpen: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     Card(
         Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
@@ -99,12 +108,41 @@ private fun NoticeCard(notice: PrescriptionNotice, onOpen: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)) {
             Text(if (notice.unread) "Pendiente" else "Leído",
                 fontWeight = if (notice.unread) FontWeight.Bold else FontWeight.Normal)
-            Text(if (notice.isNewPrescription) "Nueva pauta disponible" else "Se ha actualizado tu pauta",
-                style = MaterialTheme.typography.titleLarge)
-            Text("${recordLabel(notice.createdAtMillis)} (Madrid)", style = MaterialTheme.typography.bodyMedium)
-            Button(onOpen, Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)) {
-                Text("Ver pauta vigente")
+            val title = when (notice.type) {
+                NoticeType.PRESCRIPTION_CREATED -> "Nueva pauta disponible"
+                NoticeType.PRESCRIPTION_UPDATED -> "Se ha actualizado tu pauta"
+                NoticeType.APPOINTMENT_CREATED -> "Nueva cita programada"
+                NoticeType.APPOINTMENT_UPDATED -> "Cita modificada"
+                NoticeType.APPOINTMENT_CANCELLED -> "Cita cancelada"
             }
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text("${recordLabel(notice.createdAtMillis)} (Madrid)", style = MaterialTheme.typography.bodyMedium)
+            if (onOpen == null) {
+                Text("El detalle de la cita aún no está disponible.")
+            } else {
+                Button(onOpen, Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)) {
+                    Text(if (notice.revisionId == null) "Ver pauta vigente" else "Ver cita")
+                }
+            }
+        }
+    }
+}
+
+// T-19.5.2 incluirá este contenido en AppointmentDetail solo al venir de la bandeja.
+@Composable
+internal fun AppointmentNoticeFeedback(model: NotificationsViewModel, state: AppointmentsState) {
+    val selected = model.opened.observeAsState().value ?: return
+    val revision = selected.notice.revisionId ?: return
+    val detail = state.detail ?: return
+    if (detail.appointmentId != selected.notice.sourceId) return
+
+    LaunchedEffect(model, state) { model.appointmentLoaded(state) }
+    if (revision != detail.revisionId) Text("La cita ha cambiado desde este aviso")
+    if (selected.failed) {
+        FormErrorText("No se ha podido marcar el aviso como leído.")
+        Button({ model.appointmentLoaded(state) },
+            Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)) {
+            Text("Reintentar marcado")
         }
     }
 }

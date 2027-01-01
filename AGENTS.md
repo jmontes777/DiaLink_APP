@@ -275,6 +275,11 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - Al reanudar la consulta se relee el servidor. Al pausar o salir se cancelan las cargas y se descartan los datos. El filtro se conserva en la misma entrada. Para la futura consulta de paciente usar rutas sin ficha y `patientId = null`.
 - En T-19.7 ejecutar `AppointmentScreenTest` y la integración con reasignación y cambio de sesión. Revisar mensajes de validación, identificadores técnicos visibles, zona horaria, desplazamiento completo y TalkBack al 200 %.
 
+### Bandeja de pautas y citas (T-19.6)
+
+- [T-19.6](T-19.6.md) usa `PatientNotice` y la clave completa de cada aviso. La cita se identifica por `sourceId` y su revisión se obtiene de la clave. Conservar la consulta de pauta vigente y el marcado individual tras una lectura correcta.
+- Hasta T-19.5.2 las citas muestran la indisponibilidad del detalle y quedan pendientes. Al registrar `appointment/{appointmentId}`, conectar `onAppointment` y usar `AppointmentNoticeFeedback` solo desde la bandeja, con el estado del lector de la sesión y ficha nula. El listado ordinario nunca marca avisos. Probar la integración en T-19.7.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.
