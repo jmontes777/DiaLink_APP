@@ -23,6 +23,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.dialinkapp.R
+import com.example.dialinkapp.screens.appointments.*
 import com.example.dialinkapp.screens.nurse.*
 import com.example.dialinkapp.ui.theme.Dimensions
 
@@ -55,7 +56,7 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
     val back: () -> Unit = {
         when {
             inRecord -> model.backToRecords()
-            route == PRESCRIPTION && dispatcher != null -> dispatcher.onBackPressed()
+            (route == PRESCRIPTION || route in appointmentRoutes) && dispatcher != null -> dispatcher.onBackPressed()
             else -> nav.popBackStack()
         }
     }
@@ -115,10 +116,14 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
             }
             composable("$FILE/{patientId}") { file ->
                 NursePatientDetail(panel, file.arguments?.getString("patientId"), model::loadPanel,
-                    onPrescription = ::openPrescription) { id ->
+                    onPrescription = ::openPrescription, onAppointments = { nav.showAppointments(it) }) { id ->
                     model.openPatient(id)
                     open(RECORDS)
                 }
+            }
+            appointmentScreens(nav, uid) { id ->
+                (panel as? NurseState.Loaded)?.patients?.find { it.id == id }
+                    ?: report?.incident?.patient?.takeIf { it.id == id }
             }
             composable("$PRESCRIPTION/{patientId}") { file ->
                 val id = file.arguments?.getString("patientId")
@@ -145,7 +150,8 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
             composable(DETAIL) {
                 val detail = report?.takeIf { it.incident != null }
                 PatientReport(detail, model::selectRecord, model::retry,
-                    onResolve = model::openResolution, onPrescription = ::openPrescription)
+                    onResolve = model::openResolution, onPrescription = ::openPrescription,
+                    onSchedule = { nav.scheduleAppointment(it) })
                 detail?.dialog?.let {
                     ResolutionDialog(it, checkNotNull(detail.incident), model::editResolution,
                         model::confirmResolution, model::dismissResolution)
@@ -160,6 +166,7 @@ internal fun DoctorBottomBar(route: String, onTab: (String) -> Unit) {
     val selected = when (route) {
         FILE, RECORDS, PRESCRIPTION, ADMISSION, PENDING -> PATIENTS
         DETAIL -> INCIDENTS
+        in appointmentRoutes -> PATIENTS
         else -> route
     }
     val items = listOf(START to "Inicio", PATIENTS to "Pacientes", INCIDENTS to "Incidencias")

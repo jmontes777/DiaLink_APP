@@ -263,6 +263,12 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - Nefrología prepara una vez la petición mediante `prepareAppointment`. Enviar a `saveAppointment` y conservarla íntegra ante respuesta incierta. Con `SAVED` o `ALREADY_APPLIED`, releer el detalle. Con `CONFLICT`, conservar el borrador por separado, recargar y exigir nueva revisión y confirmación. Nunca regenerar IDs automáticamente. La bandeja mixta sigue pendiente.
 - Para comprobar solo la persistencia, con Pixel_8 y los demás modos desactivados, usar `$env:DIALINK_APPOINTMENT_ONLY = '1'`, ejecutar `npm.cmd run test:android` y retirar la variable con `Remove-Item Env:DIALINK_APPOINTMENT_ONLY`. El caso `appointmentPersistence` usa Auth y Firestore de demo-dialink sin recorrer pantallas.
 
+### Gestión de citas por nefrología (T-19.4)
+
+- [T-19.4](T-19.4.md) conecta «Citas» de la ficha y «Programar cita» desde una incidencia abierta con el mismo formulario. Volver conserva la incidencia. Programar no la resuelve. El listado y el detalle admiten consulta sin acciones de gestión para T-19.5.
+- Interpretar el día del selector y los minutos en Madrid. En marzo rechazar la hora inexistente y en octubre elegir entre los dos desfases. Las vencidas quedan pendientes de confirmar. Solo se modifican programadas futuras. Cancelar y marcar como realizada requieren confirmación expresa.
+- Conservar la petición completa ante respuesta incierta. Tras conflicto mostrar la cita recargada y revisar el borrador antes de volver a confirmar. Al perder acceso descartar los datos. Las pruebas focalizadas son `AppointmentViewModelTest` y `AppointmentScreenTest`. La interfaz usa datos ficticios sin Firebase. Quedan pendientes los otros perfiles, la bandeja y la integración de T-19.7.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.

@@ -169,6 +169,7 @@ internal fun NursePatientDetail(
     patientId: String?,
     onRetry: () -> Unit,
     onPrescription: ((String) -> Unit)? = null,
+    onAppointments: ((String) -> Unit)? = null,
     onRecords: (String) -> Unit
 ) {
     Column(
@@ -227,6 +228,14 @@ internal fun NursePatientDetail(
             ) {
                 Icon(painterResource(R.drawable.ic_prescriptions), contentDescription = null)
                 Text("Pauta de diálisis", modifier = Modifier.padding(start = Dimensions.spacingSmall))
+            }
+        }
+        if (onAppointments != null) {
+            OutlinedButton(onClick = { onAppointments(patient.id) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight),
+                shape = MaterialTheme.shapes.medium) {
+                Icon(painterResource(R.drawable.ic_calendar_month), contentDescription = null)
+                Text("Citas", modifier = Modifier.padding(start = Dimensions.spacingSmall))
             }
         }
     }

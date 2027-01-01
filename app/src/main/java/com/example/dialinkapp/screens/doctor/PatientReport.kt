@@ -18,7 +18,8 @@ internal fun PatientReport(
     onSelect: (String) -> Unit,
     onRetry: () -> Unit,
     onResolve: (() -> Unit)? = null,
-    onPrescription: ((String) -> Unit)? = null
+    onPrescription: ((String) -> Unit)? = null,
+    onSchedule: ((String) -> Unit)? = null
 ) {
     val incident = state?.incident
     val record = state?.selected
@@ -96,6 +97,12 @@ internal fun PatientReport(
                 OutlinedButton(onClick = { onPrescription(incident.patient.id) },
                     shape = MaterialTheme.shapes.medium, modifier = action) {
                     Text("Ajustar pauta de diálisis")
+                }
+            }
+            if (onSchedule != null) item {
+                OutlinedButton(onClick = { onSchedule(incident.patient.id) },
+                    shape = MaterialTheme.shapes.medium, modifier = action) {
+                    Text("Programar cita")
                 }
             }
             if (onResolve != null) item {
