@@ -242,7 +242,13 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 
 - [T-18.5.5](T-18.5.5.md) añade la campana de Inicio sin contador. Escuchar un pendiente de la ficha vinculada mientras la sesión está en primer plano. Solo en la bandeja, consultar los últimos 20 por fecha descendente y ampliar de 20 en 20. El filtro «Solo pendientes» reinicia el límite. Índices locales en `firestore.indexes.json`.
 - Abrir la vigente sin pasar ficha ni versión a la ruta. Marcar solo el aviso pulsado tras obtener una pauta del servidor. Si es posterior, indicarlo. Reintentar el marcado sin ocultar el tratamiento. Al salir de la sesión o pasar a segundo plano, cancelar las escuchas y limpiar la selección y los resultados.
-- En T-18.5.6 usar el modo `DIALINK_PRESCRIPTION_ONLY` de T-18.3. Incluye la ampliación de `readPrescriptionJourney` y `notificationPages` al 200 %. Pendiente de ejecución y revisión visual.
+
+### Verificación local de avisos (T-18.5.6)
+
+- [T-18.5.6](T-18.5.6.md) reutiliza el modo `DIALINK_PRESCRIPTION_ONLY` de T-18.3. Con Pixel_8 y los demás modos desactivados, usar `$env:DIALINK_PRESCRIPTION_ONLY = '1'`, ejecutar `npm.cmd run test:android` y retirar la variable con `Remove-Item Env:DIALINK_PRESCRIPTION_ONLY`. Ejecutar `npm.cmd test` por separado para las reglas.
+- Mantener el orden de los recorridos. Tras la publicación y la consulta, `notificationPages` prepara la segunda bandeja con 21 avisos ficticios para probar el pendiente fuera de la primera página. `notificationOffline` separa los fallos de consulta y marcado. `notificationLive` publica desde otra sesión con Inicio visible, en la bandeja y en segundo plano. Revisar las capturas de `.cache/notifications` al 100 % y al 200 %.
+- Verificación local superada. El marcado concurrente exige un único escritor. El segundo cliente puede encontrar el aviso leído o recibir `permission-denied` al intentar sobrescribirlo. Su reintento debe terminar sin escribir y conservar exactamente la fecha del servidor. Mantener las reglas de marcado único.
+- Quedan pendientes la escucha real con TalkBack y la pérdida de respuesta de un marcado ya enviado. Siguen pendientes para T-23 la vinculación opcional de `prescriptionVersionId` y el rechazo de fechas futuras en las reglas de intercambios.
 
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { parseEnv, promisify } from 'node:util';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync } from 'node:fs';
 import { execFile, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -26,7 +26,7 @@ const activationOnly = process.env.DIALINK_ACTIVATION_ONLY === '1';
 assert.ok(!firebaseOnly || doctorOnly);
 const adb = (...args) => {
   const result = spawnSync(process.env.DIALINK_ADB, ['-s', 'emulator-5584', ...args],
-    { encoding: 'utf8', timeout: activationOnly || liquidOnly ? 420000 : 240000 });
+    { encoding: 'utf8', timeout: activationOnly || liquidOnly || prescriptionOnly ? 420000 : 240000 });
   assert.equal(result.status, 0, 'Fallo en ADB durante la prueba local');
   return result.stdout;
 };
@@ -286,11 +286,29 @@ try {
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
   const journeys = firebaseOnly ? [] : activationOnly ? ['activationJourney', 'registerDoctor', 'registerNurse']
     : liquidOnly ? ['patientJourney', 'liquidJourney']
-    : prescriptionOnly ? ['prescriptionJourney', 'readPrescriptionJourney', 'notificationPages']
+    : prescriptionOnly ? ['prescriptionJourney', 'readPrescriptionJourney', 'notificationPages',
+        'notificationOffline', 'notificationLive']
     : admissionOnly ? ['admissionJourney'] : doctorOnly ? ['doctorJourney'] : historyOnly ? ['historyJourney']
     : recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
   let originalRecords;
   for (const journey of journeys) {
+    if (journey === 'notificationPages') {
+      // Tras probar la bandeja vacía, preparar solo la paginación en la segunda cuenta.
+      await env.withSecurityRulesDisabled(async context => {
+        const db = context.firestore();
+        const batch = writeBatch(db);
+        const now = Date.now();
+        for (let i = 0; i < 21; i++) {
+          const sourceId = randomUUID();
+          batch.set(doc(db, 'users', other.uid, 'notifications', 'prescription_' + sourceId), {
+            patientId: 'patient002', sourceId, createdAt: Timestamp.fromMillis(now - (21 - i) * 60000),
+            type: i === 0 ? 'PRESCRIPTION_CREATED' : 'PRESCRIPTION_UPDATED',
+            readAt: i === 0 ? null : Timestamp.fromMillis(now),
+          });
+        }
+        await batch.commit();
+      });
+    }
     if (journey === 'liquidJourney') {
       originalRecords = await snapshot();
       const old = Object.values(originalRecords).filter(item => item.exchangeNumber);
@@ -312,6 +330,7 @@ try {
       });
     }
     console.log(`Ejecutando ${journey} en demo-dialink`);
+    if (prescriptionOnly) adb('shell', 'am', 'force-stop', 'com.example.dialinkapp');
     const args = ['shell', 'am', 'instrument', '-w', '-e', 'class',
       `com.example.dialinkapp.AndroidPersistenceTest#${journey}`, '-e', 'email', patient.email,
       '-e', 'nurseEmail', nurse.email, '-e', 'doctorEmail', doctor.email, '-e', 'otherUid', other.uid,
@@ -331,6 +350,27 @@ try {
         const location = line.trim().match(/^(?:Caused by: )?[\w.$]+(?:Exception|Error)\b|^at [\w.$]+\([\w.: ]+\)/);
         if (location) console.log(location[0]);
       }
+    }
+    if (prescriptionOnly && !result.includes('OK (1 test)')) {
+      const diagnostic = result.match(/[\w.]+(?:Exception|Error)|Process crashed|Process died|INSTRUMENTATION_\w+|Tests run: \d+|Time: [\d.]+/g);
+      console.log('Instrumentación', result.length, diagnostic?.slice(0, 10));
+    }
+    if (journey === 'notificationLive') {
+      adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/notifications', resolve('.cache'));
+      adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/prescription', resolve('.cache'));
+      for (const name of ['14-avisos', '15-pauta-posterior', '16-leido']) {
+        copyFileSync(`.cache/prescription/${name}-200.png`, `.cache/notifications/${name}-200.png`);
+      }
+      if (result.includes('OK (1 test)')) console.log(readFileSync('.cache/notifications/accesibilidad.txt', 'utf8'));
+      const failures = [];
+      for (const name of ['AppNavigationTest', 'PatientAccessibilityTest']) {
+        adb('shell', 'am', 'force-stop', 'com.example.dialinkapp');
+        const report = adb('shell', 'am', 'instrument', '-w', '-e', 'class', 'com.example.dialinkapp.' + name,
+          'com.example.dialinkapp.test/androidx.test.runner.AndroidJUnitRunner');
+        console.log(name, report.split('\n').filter(line => /Test\.kt:\d+|OK \(/.test(line)).join('\n'));
+        if (!report.includes('OK (3 tests)')) failures.push(name);
+      }
+      assert.deepEqual(failures, []);
     }
     assert.ok(result.includes('OK (1 test)'), 'Falló la prueba instrumentada');
     if (activationOnly && journey.startsWith('register')) {
@@ -386,22 +426,41 @@ try {
       assert.ok(report.includes('OK (' + count + ' tests)'), 'Fallo en ' + name);
     }
   } else if (prescriptionOnly) {
-    adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/prescription', resolve('.cache'));
+    let latestNotice;
     await env.withSecurityRulesDisabled(async context => {
       const db = context.firestore();
       const path = 'patients/patient001/';
-      const current = (await getDocFromServer(doc(db, path + 'prescriptions/current'))).data();
+      const last = (await getDocFromServer(doc(db, path + 'prescriptions/current'))).data();
+      latestNotice = 'users/' + patient.uid + '/notifications/prescription_' + last.versionId;
       const versions = await getDocsFromServer(collection(db, path + 'prescriptionVersions'));
-      assert.equal(versions.size, 3);
+      assert.equal(versions.size, 6);
       const byId = new Map(versions.docs.map(item => [item.id, item.data()]));
-      assert.deepEqual(byId.get(current.versionId), current);
-      const middle = byId.get(current.previousVersionId);
-      const first = byId.get(middle.previousVersionId);
-      assert.equal(first.previousVersionId, null);
-      for (const version of [first, middle, current]) {
+      assert.deepEqual(byId.get(last.versionId), last);
+      const notices = await getDocsFromServer(collection(db, 'users', patient.uid, 'notifications'));
+      assert.equal(notices.size, versions.size);
+      const byVersion = new Map(notices.docs.map(item => [item.id, item.data()]));
+      const history = [];
+      let version = last;
+      while (version) {
+        assert.ok(history.length < versions.size);
+        history.unshift(version);
+        version = byId.get(version.previousVersionId);
+      }
+      assert.equal(history.length, versions.size);
+      for (const [index, version] of history.entries()) {
         assert.ok(version.effectiveAt instanceof Timestamp);
         assert.equal(version.createdBy, doctor.uid);
+        const notice = byVersion.get('prescription_' + version.versionId);
+        assert.ok(notice);
+        assert.deepEqual(notice, {
+          type: index === 0 ? 'PRESCRIPTION_CREATED' : 'PRESCRIPTION_UPDATED',
+          sourceId: version.versionId, patientId: 'patient001', createdAt: version.effectiveAt,
+          readAt: index < 3 ? notice.readAt : null,
+        });
+        if (index < 3) assert.ok(notice.readAt instanceof Timestamp);
       }
+      const [first, middle, current] = history;
+      assert.equal(first.previousVersionId, null);
       assert.equal(first.exchangesPerDay, 5);
       assert.equal(first.infusionVolumeMl, 123.5);
       assert.equal(first.dwellHours, 1.25);
@@ -415,7 +474,29 @@ try {
       }
     });
     assert.deepEqual(await snapshot(), before);
-    console.log('Vigente, tres versiones, asignaciones y registros intactos verificados. Capturas en .cache/prescription.');
+    console.log('Seis versiones y seis avisos. Asignaciones y registros intactos.');
+    // Dos clientes independientes del titular intentan confirmar el mismo aviso.
+    const mark = db => runTransaction(db, async tx => {
+      const ref = doc(db, latestNotice);
+      if ((await tx.get(ref)).get('readAt') !== null) return false;
+      tx.update(ref, { readAt: serverTimestamp() });
+      return true;
+    });
+    const clients = [0, 1].map(() => env.authenticatedContext(patient.uid).firestore());
+    const marked = await Promise.allSettled(clients.map(mark));
+    const winner = marked.findIndex(r => r.status === 'fulfilled' && r.value);
+    assert.notEqual(winner, -1);
+    // El segundo cliente puede leer la fecha ya guardada o recibir la denegación de sobrescritura.
+    const otherResult = marked[1 - winner];
+    if (otherResult.status === 'rejected') assert.equal(otherResult.reason.code, 'permission-denied');
+    else assert.equal(otherResult.value, false);
+    const readAt = (await getDocFromServer(doc(clients[0], latestNotice))).get('readAt');
+    assert.ok(readAt instanceof Timestamp);
+    assert.equal(await mark(clients[1 - winner]), false);
+    assert.deepEqual((await getDocFromServer(doc(clients[1], latestNotice))).get('readAt'), readAt);
+    console.log('Marcado concurrente y primera fecha conservada.');
+    const services = adb('shell', 'pm', 'list', 'packages', 'talkback');
+    console.log('Paquete TalkBack instalado:', services.includes('talkback'));
   } else if (admissionOnly || activationOnly) {
     const folder = activationOnly ? 'activation' : 'admission';
     adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/' + folder, resolve('.cache'));

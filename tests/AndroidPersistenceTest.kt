@@ -1,6 +1,7 @@
 package com.example.dialinkapp
 
 import android.graphics.Bitmap
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -14,6 +15,12 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.then
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.unit.DpSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -50,6 +57,8 @@ import com.example.dialinkapp.data.Publication
 import com.example.dialinkapp.data.PrescriptionNotice
 import com.example.dialinkapp.screens.patient.NotificationsScreen
 import com.example.dialinkapp.screens.patient.NotificationsViewModel
+import com.example.dialinkapp.screens.patient.Bell
+import com.example.dialinkapp.screens.patient.CurrentPrescription
 import com.example.dialinkapp.navigation.AppNavigation
 import com.example.dialinkapp.repository.FirestoreRepo
 import com.example.dialinkapp.screens.nurse.dateTime
@@ -482,8 +491,8 @@ class AndroidPersistenceTest {
         }
     }
 
-    // Segunda sesión aislada en el emulador para publicar mientras el paciente sigue escribiendo.
-    private fun replacePrescription() = runBlocking {
+    // Mantener la misma sesión de nefrología durante todas las publicaciones del recorrido.
+    private fun withLocalDoctor(test: suspend (FirebaseFirestore) -> Unit) = runBlocking {
         val args = InstrumentationRegistry.getArguments()
         val app = FirebaseApp.initializeApp(compose.activity.applicationContext,
             FirebaseApp.getInstance().options, "local-doctor")
@@ -496,25 +505,31 @@ class AndroidPersistenceTest {
         try {
             auth.signInWithEmailAndPassword(checkNotNull(args.getString("doctorEmail")),
                 checkNotNull(args.getString("password"))).await()
-            val patient = db.document("patients/patient001")
-            val current = patient.collection("prescriptions").document("current")
-            val versionId = java.util.UUID.randomUUID().toString()
-            val uid = checkNotNull(patient.get(Source.SERVER).await().getString("uid"))
-            val data = checkNotNull(current.get(Source.SERVER).await().data) + mapOf(
-                "versionId" to versionId, "previousVersionId" to "five", "exchangesPerDay" to 2L,
-                "effectiveAt" to FieldValue.serverTimestamp()
-            )
-            db.batch().set(current, data)
-                .set(patient.collection("prescriptionVersions").document(versionId), data)
-                .set(db.document("users/$uid/notifications/prescription_$versionId"), mapOf(
-                    "type" to "PRESCRIPTION_UPDATED", "patientId" to patient.id,
-                    "sourceId" to versionId, "createdAt" to FieldValue.serverTimestamp(), "readAt" to null
-                )).commit().await()
+            test(db)
         } finally {
             auth.signOut()
             db.terminate().await()
             app.delete()
         }
+    }
+
+    private suspend fun replacePrescription(db: FirebaseFirestore) {
+        val patient = db.document("patients/patient001")
+        val current = patient.collection("prescriptions").document("current")
+        val versionId = java.util.UUID.randomUUID().toString()
+        val uid = checkNotNull(patient.get(Source.SERVER).await().getString("uid"))
+        val previous = checkNotNull(current.get(Source.SERVER).await().data)
+        val data = previous + mapOf(
+            "versionId" to versionId, "previousVersionId" to previous["versionId"],
+            "exchangesPerDay" to if (previous["exchangesPerDay"] == 2L) 3L else 2L,
+            "effectiveAt" to FieldValue.serverTimestamp()
+        )
+        db.batch().set(current, data)
+            .set(patient.collection("prescriptionVersions").document(versionId), data)
+            .set(db.document("users/$uid/notifications/prescription_$versionId"), mapOf(
+                "type" to "PRESCRIPTION_UPDATED", "patientId" to patient.id,
+                "sourceId" to versionId, "createdAt" to FieldValue.serverTimestamp(), "readAt" to null
+            )).commit().await()
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -594,7 +609,7 @@ class AndroidPersistenceTest {
         waitFor("Intercambio guardado.")
         val first = runBlocking { repo.loadPatientExchanges(daily.id).single { it.exchangeNumber == 5L } }
         open("456")
-        replacePrescription()
+        withLocalDoctor { replacePrescription(it) }
         click("Guardar intercambio")
         waitFor("Ha cambiado la pauta aplicable")
         show("Reintentar")
@@ -1203,18 +1218,183 @@ class AndroidPersistenceTest {
         waitFor("Iniciar sesión")
     }
 
+    // Fijar el instante del corte sin depender de la velocidad de la navegación.
+    @Test
+    fun notificationOffline() = withLocalFirebase { auth, db ->
+        val args = InstrumentationRegistry.getArguments()
+        val uid = runBlocking {
+            auth.signInWithEmailAndPassword(checkNotNull(args.getString("email")),
+                checkNotNull(args.getString("password"))).await()
+            checkNotNull(auth.currentUser).uid
+        }
+        val repo = FirestoreRepo()
+        val current = runBlocking { checkNotNull(repo.readCurrentPrescription(uid, null)) }
+        val ref = db.document("users/$uid/notifications/prescription_${current.versionId}")
+        val notice = PrescriptionNotice(current.versionId, current.effectiveAtMillis, false, true)
+        var cut = true
+        val model = compose.runOnUiThread {
+            NotificationsViewModel(uid, listen = { _, _, _, receive -> receive(listOf(notice)) },
+                mark = { user, source ->
+                    if (cut) {
+                        // Forzar un fallo de lectura del servidor justo antes de enviar la transacción.
+                        db.disableNetwork().await()
+                        ref.get(Source.SERVER).await()
+                    }
+                    repo.markNotificationRead(user, source)
+                }).also {
+                it.start()
+                it.showInbox()
+                check(it.select(notice))
+                it.hideInbox()
+            }
+        }
+        fun checkPending() = runBlocking {
+            db.enableNetwork().await()
+            val saved = ref.get(Source.SERVER).await()
+            check(saved.exists() && saved.getTimestamp("readAt") == null)
+        }
+        runBlocking { db.disableNetwork().await() }
+        compose.setContent { AppTheme { CurrentPrescription(uid, notifications = model) } }
+        waitFor("No se ha podido consultar la pauta")
+        checkPending()
+        click("Reintentar")
+        waitFor("Reintentar marcado")
+        compose.onNodeWithText("Tipo de solución: Solución B").assertExists()
+        capture("error-marcado-100", "notifications")
+        checkPending()
+        compose.runOnIdle { cut = false }
+        compose.onNodeWithText("Reintentar marcado").assertHeightIsAtLeast(48.dp).performClick()
+        compose.waitUntil(30_000) { model.opened.value?.notice?.unread == false }
+        runBlocking { checkNotNull(ref.get(Source.SERVER).await().getTimestamp("readAt")) }
+        compose.runOnIdle { model.stop() }
+    }
+
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun notificationPages() {
-        val page = List(21) { PrescriptionNotice("v$it", 21000L - it * 1000L, it == 20, it == 20) }
-        var fail = true
-        val model = compose.runOnUiThread {
-            NotificationsViewModel("patient", listen = { _, pending, limit, receive ->
-                receive(if (fail) null else page.filter { !pending || it.unread }.take(limit))
-            }).also { it.showInbox() }
+    fun notificationLive() = withLocalFirebase { auth, db ->
+        val args = InstrumentationRegistry.getArguments()
+        runBlocking {
+            auth.signInWithEmailAndPassword(checkNotNull(args.getString("email")),
+                checkNotNull(args.getString("password"))).await()
         }
+        val uid = checkNotNull(auth.currentUser).uid
         compose.setContent {
-            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(1f)) {
+                AppTheme { AppNavigation() }
+            }
+        }
+        fun bell(label: String) {
+            compose.waitUntil(30_000) {
+                compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsEnabled().assert(hasClickAction())
+                .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        }
+        bell("Avisos sin leer")
+        val model = compose.runOnIdle {
+            ViewModelProvider(compose.activity)["notifications/$uid", NotificationsViewModel::class.java]
+        }
+        fun checkOrder(count: Int) {
+            compose.waitUntil(30_000) { model.inbox.value?.notices?.size == count }
+            val list = checkNotNull(model.inbox.value).notices
+            check(list.zipWithNext().all { (a, b) -> a.createdAtMillis > b.createdAtMillis })
+            check(list.map { it.sourceId }.distinct().size == count)
+            val id = runBlocking { db.document("patients/patient001/prescriptions/current")
+                .get(Source.SERVER).await().getString("versionId") }
+            check(list.first().sourceId == id)
+        }
+        captureDevice("campana-100", "notifications")
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun hasBell(node: android.view.accessibility.AccessibilityNodeInfo?, button: Boolean = false): Boolean {
+            if (node == null) return false
+            // Android puede exponer la descripción en el icono hijo del botón.
+            val clickable = button || (node.isClickable && node.isEnabled)
+            if (node.contentDescription?.toString() == "Avisos sin leer") return clickable
+            return (0 until node.childCount).any { hasBell(node.getChild(it), clickable) }
+        }
+        automation.waitForIdle(300, 5000)
+        val accessibleBell = hasBell(automation.rootInActiveWindow)
+        compose.onNodeWithContentDescription("Avisos sin leer").performClick()
+        checkOrder(3)
+        waitFor("Pendiente")
+        captureDevice("bandeja-100", "notifications")
+        val filter = compose.onNodeWithText("Solo pendientes")
+        filter.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        // Salir del modo táctil antes de solicitar el foco de teclado.
+        val keyboard = InstrumentationRegistry.getInstrumentation()
+        keyboard.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
+        filter.performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        keyboard.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
+        compose.waitForIdle()
+        val keyboardFilter = model.inbox.value?.pending == true
+        // Registrar las dos comprobaciones del dispositivo por separado del recorrido táctil.
+        File(compose.activity.getExternalFilesDir("notifications"), "accesibilidad.txt").writeText(
+            "Campana accesible en Android = $accessibleBell\nFiltro con teclado = $keyboardFilter\n"
+        )
+        check(accessibleBell && keyboardFilter)
+        filter.assertIsOn()
+        compose.waitUntil(30_000) { model.inbox.value?.notices?.size == 1 }
+        compose.onNodeWithText("Ver pauta vigente").assertHeightIsAtLeast(48.dp).performClick()
+        waitFor("Tipo de solución: Solución B")
+        compose.waitUntil(30_000) { model.opened.value?.notice?.unread == false }
+        captureDevice("vigente-100", "notifications")
+        fun back() = compose.onNodeWithContentDescription("Volver")
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        back()
+        waitFor("No tienes avisos pendientes.")
+        back()
+        bell("Avisos")
+        captureDevice("sin-pendientes-100", "notifications")
+        fun checkStopped() {
+            check(model.bell.value == Bell.LOADING && model.opened.value == null)
+            check(checkNotNull(model.inbox.value).notices.isEmpty())
+        }
+        withLocalDoctor { doctorDb ->
+            replacePrescription(doctorDb)
+            bell("Avisos sin leer")
+            compose.onNodeWithContentDescription("Avisos sin leer").performClick()
+            waitFor("Pendiente")
+            filter.assertIsOn().performClick()
+            checkOrder(4)
+            replacePrescription(doctorDb)
+            checkOrder(5)
+            captureDevice("directo-100", "notifications")
+            val scenario = compose.activityRule.scenario
+            scenario.moveToState(Lifecycle.State.CREATED)
+            checkStopped()
+            replacePrescription(doctorDb)
+            checkStopped()
+            scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+        checkOrder(6)
+        runBlocking { db.disableNetwork().await() }
+        waitFor("No se han podido comprobar los avisos")
+        compose.onNodeWithText("Pendiente").assertDoesNotExist()
+        captureDevice("sin-conexion-100", "notifications")
+        runBlocking { db.enableNetwork().await() }
+        checkOrder(6)
+        back()
+        bell("Avisos sin leer")
+        compose.onNodeWithContentDescription("Cerrar sesión").performClick()
+        waitFor("Iniciar sesión")
+        checkStopped()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun notificationPages() = withLocalFirebase { auth, db ->
+        val args = InstrumentationRegistry.getArguments()
+        val uid = runBlocking {
+            auth.signInWithEmailAndPassword(checkNotNull(args.getString("otherEmail")),
+                checkNotNull(args.getString("password"))).await()
+            checkNotNull(auth.currentUser).uid
+        }
+        val model = compose.runOnUiThread { NotificationsViewModel(uid) }
+        var scale by mutableFloatStateOf(1f)
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 560.dp)) then
+                DeviceConfigurationOverride.FontScale(scale)) {
                 AppTheme { NotificationsScreen(model, {}, {}) }
             }
         }
@@ -1222,17 +1402,48 @@ class AndroidPersistenceTest {
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
             compose.onNodeWithText(label).assertIsDisplayed()
         }
+        waitFor("Consultando avisos…")
+        runBlocking { db.disableNetwork().await() }
+        compose.runOnIdle { model.showInbox() }
         waitFor("No se han podido comprobar los avisos")
-        compose.runOnIdle { fail = false }
+        runBlocking { db.enableNetwork().await() }
         scroll("Reintentar")
-        compose.onNodeWithText("Reintentar").performClick()
+        compose.onNodeWithText("Reintentar").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        compose.runOnIdle { model.start() }
+        compose.waitUntil(30_000) { model.inbox.value?.notices?.size == 20 && model.bell.value == Bell.PENDING }
+        check(checkNotNull(model.inbox.value).notices.none { it.unread })
+        waitFor("Leído")
+        capture("pequena-100", "notifications")
+        compose.runOnIdle { scale = 2f }
+        compose.onAllNodesWithText("Ver pauta vigente").onFirst().performScrollTo()
+        capture("pequena-200", "notifications")
         scroll("Cargar más")
-        compose.onNodeWithText("Cargar más").assertHeightIsAtLeast(56.dp).performClick()
+        compose.onNodeWithText("Cargar más").assertHeightIsAtLeast(56.dp).assertWidthIsAtLeast(48.dp).performClick()
+        compose.waitUntil(30_000) { model.inbox.value?.notices?.size == 21 }
+        check(checkNotNull(model.inbox.value).notices.last().unread)
         scroll("Nueva pauta disponible")
         scroll("Solo pendientes")
         compose.onNodeWithText("Solo pendientes").performClick()
+        compose.waitUntil(30_000) { model.inbox.value?.notices?.size == 1 }
+        check(model.inbox.value?.limit == 20)
         scroll("Pendiente")
         compose.onNodeWithText("Leído").assertDoesNotExist()
+        for (text in listOf("Solo pendientes", "Pendiente", "Nueva pauta disponible", "Ver pauta vigente")) {
+            scroll(text)
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { check(it(layouts)) }
+            val layout = layouts.single()
+            val lines = 0 until layout.lineCount
+            // Admitir el redondeo de un píxel entre el ancho de línea y el tamaño entero.
+            check(!layout.didOverflowHeight && layout.getLineEnd(lines.last) == text.length &&
+                lines.none { layout.isLineEllipsized(it) || layout.getLineLeft(it) < -1f ||
+                    layout.getLineRight(it) > layout.size.width + 1f }) {
+                "Layout $text, ${layout.size}, ${lines.map { layout.getLineRight(it) }}"
+            }
+        }
+        compose.onNodeWithText("Ver pauta vigente").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        capture("filtro-200", "notifications")
         compose.runOnIdle { model.stop() }
     }
 
@@ -1309,8 +1520,10 @@ class AndroidPersistenceTest {
             compose.waitUntil(30_000) {
                 compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithContentDescription(label).assertIsDisplayed()
-                .assertHeightIsAtLeast(48.dp).performClick()
+            val bell = compose.onNodeWithContentDescription(label).assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            if (label == "Avisos sin leer") captureDevice("campana-200", "notifications")
+            bell.performClick()
             waitFor("Solo pendientes")
         }
         val notices = db.collection("users/${checkNotNull(auth.currentUser).uid}/notifications")
@@ -1338,7 +1551,8 @@ class AndroidPersistenceTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Solo pendientes"))
         compose.onNodeWithText("Solo pendientes").performClick()
         waitFor("Se ha actualizado tu pauta")
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Leído"))
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(firstAction)
+        compose.onNodeWithText("Leído").assertIsDisplayed()
         shot("16-leido")
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         waitFor("Panel de Paciente")
@@ -1358,6 +1572,7 @@ class AndroidPersistenceTest {
         waitFor("Panel de Paciente")
         logout()
         login("nurseEmail")
+        waitFor("Mis pacientes")
         click("Mis pacientes")
         waitFor("Buscar")
         select("Ficticio, Paciente")
