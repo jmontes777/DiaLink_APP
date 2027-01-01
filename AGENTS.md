@@ -280,6 +280,13 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - [T-19.6](T-19.6.md) usa `PatientNotice` y la clave completa de cada aviso. La cita se identifica por `sourceId` y su revisión se obtiene de la clave. Conservar la consulta de pauta vigente y el marcado individual tras una lectura correcta.
 - Hasta T-19.5.2 las citas muestran la indisponibilidad del detalle y quedan pendientes. Al registrar `appointment/{appointmentId}`, conectar `onAppointment` y usar `AppointmentNoticeFeedback` solo desde la bandeja, con el estado del lector de la sesión y ficha nula. El listado ordinario nunca marca avisos. Probar la integración en T-19.7.
 
+### Citas del paciente (T-19.5.2)
+
+- [T-19.5.2](T-19.5.2.md) muestra la próxima cita en Inicio y añade las rutas `appointments` y `appointment/{appointmentId}` en `PatientAppointments.kt`. Nunca pasar una ficha por la ruta. Usar `AppointmentsViewModel` con el UID de sesión y `patientId = null`. En `AppointmentList` y `AppointmentDetail`, `patient = null` identifica la consulta del propio paciente.
+- `loadNext()` deja la próxima cita en `detail`. Solo `READY` con `detail` nulo indica ausencia. Consultar al entrar, volver o actualizar y limpiar al pausar. Los días restantes son de calendario en Madrid. La tarjeta solo usa región activa en caso de error, para no competir con la confirmación de guardado.
+- La bandeja y el listado abren el mismo detalle. `AppointmentNoticeFeedback` solo se incluye si la pantalla anterior es la bandeja. El listado e Inicio nunca marcan avisos.
+- Probar con `PatientAppointmentsTest` y `PatientAppointmentScreenTest`. Para T-19.7 queda la integración con Auth y Firestore emulados. Antes hay que corregir `tests/AndroidPersistenceTest.kt`, que no compila desde T-19.6.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.

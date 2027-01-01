@@ -22,6 +22,8 @@ import androidx.navigation.NavType
 import com.example.dialinkapp.AuthState
 import com.example.dialinkapp.AuthViewModel
 import com.example.dialinkapp.UserRole
+import com.example.dialinkapp.screens.appointments.AppointmentsState
+import com.example.dialinkapp.screens.appointments.AppointmentsViewModel
 import com.example.dialinkapp.screens.appointments.appointmentScreens
 import com.example.dialinkapp.screens.appointments.showAppointments
 import com.example.dialinkapp.screens.authentication.LoginPage
@@ -45,6 +47,8 @@ import com.example.dialinkapp.screens.patient.HistoryScreen
 import com.example.dialinkapp.screens.patient.HomePatient
 import com.example.dialinkapp.screens.patient.PATIENT_HISTORY_DETAIL_ROUTE
 import com.example.dialinkapp.screens.patient.PATIENT_HOME_ROUTE
+import com.example.dialinkapp.screens.patient.patientAppointmentScreens
+import com.example.dialinkapp.screens.patient.patientReader
 import com.example.dialinkapp.screens.patient.PrescriptionScreen
 import com.example.dialinkapp.screens.patient.CurrentPrescription
 import com.example.dialinkapp.screens.patient.CurrentPrescriptionState
@@ -135,20 +139,34 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                 UserRole.PATIENT -> {
                     val notices = checkNotNull(notifications)
                     composable(PATIENT_HOME_ROUTE) { entry ->
+                        val reader = viewModel<AppointmentsViewModel>(key = "next/${session.uid}") {
+                            patientReader(session.uid)
+                        }
+                        LifecycleResumeEffect(reader) {
+                            reader.loadNext()
+                            onPauseOrDispose { reader.clear() }
+                        }
                         HomePatient(navController, authViewModel::signOut, entry.savedStateHandle,
-                            notices.bell.observeAsState(Bell.LOADING).value)
+                            notices.bell.observeAsState(Bell.LOADING).value,
+                            reader.state.observeAsState(AppointmentsState()).value, reader::loadNext)
                     }
                     composable(NOTIFICATIONS_ROUTE) { entry ->
                         LifecycleResumeEffect(notices) {
                             notices.showInbox()
                             onPauseOrDispose { notices.hideInbox() }
                         }
-                        NotificationsScreen(notices, onBack = { navController.popBackStack() }) {
+                        NotificationsScreen(notices, onBack = { navController.popBackStack() },
+                            onAppointment = { route ->
+                                if (navController.currentBackStackEntry == entry) {
+                                    navController.navigate(route) { launchSingleTop = true }
+                                }
+                            }) {
                             if (navController.currentBackStackEntry == entry && notices.select(it)) {
                                 navController.navigate("Prescription") { launchSingleTop = true }
                             }
                         }
                     }
+                    patientAppointmentScreens(navController, session.uid, notices)
                     composable("RecordVitalSigns") { RecordVitalSignsScreen(navController) }
                     composable(
                         "RecordLiquid?dailyRecordId={dailyRecordId}",

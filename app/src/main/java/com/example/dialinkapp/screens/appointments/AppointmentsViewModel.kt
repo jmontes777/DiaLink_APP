@@ -35,7 +35,8 @@ internal class AppointmentsViewModel(
     repo: FirestoreRepo,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     private val list: suspend (String, String?) -> List<Appointment> = repo::loadAppointments,
-    private val read: suspend (String, String, String?) -> Appointment? = repo::loadAppointment
+    private val read: suspend (String, String, String?) -> Appointment? = repo::loadAppointment,
+    private val next: suspend (String, String?) -> Appointment? = repo::loadNextAppointment
 ) : ViewModel(scope) {
     private val _state = MutableLiveData(AppointmentsState())
     val state: LiveData<AppointmentsState> = _state
@@ -45,15 +46,18 @@ internal class AppointmentsViewModel(
         _state.value = _state.value!!.copy(history = history)
     }
 
-    fun refresh() = load(null)
-    fun openAppointment(id: String) = load(id)
+    fun refresh() = load()
+    fun openAppointment(id: String) = load(id = id)
 
-    private fun load(id: String?) {
+    // Inicio del paciente: la próxima cita queda en detail y su ausencia se indica con READY y null.
+    fun loadNext() = load(onlyNext = true)
+
+    private fun load(id: String? = null, onlyNext: Boolean = false) {
         clear()
         job = viewModelScope.launch {
             try {
-                val rows = if (id == null) list(uid, patientId) else emptyList()
-                val detail = id?.let { read(uid, it, patientId) }
+                val rows = if (id == null && !onlyNext) list(uid, patientId) else emptyList()
+                val detail = if (onlyNext) next(uid, patientId) else id?.let { read(uid, it, patientId) }
                 ensureActive()
                 _state.value = _state.value!!.copy(load = AppointmentLoad.READY, appointments = rows, detail = detail)
             } catch (e: CancellationException) {

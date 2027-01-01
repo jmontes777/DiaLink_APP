@@ -1,6 +1,7 @@
 package com.example.dialinkapp.screens.patient
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,6 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,15 +41,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.navigation.NavHostController
 import com.example.dialinkapp.R
+import com.example.dialinkapp.data.Appointment
+import com.example.dialinkapp.data.AppointmentDraft
+import com.example.dialinkapp.data.AppointmentStatus
+import com.example.dialinkapp.screens.appointments.AppointmentLoad
+import com.example.dialinkapp.screens.appointments.AppointmentsState
+import com.example.dialinkapp.screens.appointments.appointmentTime
 import com.example.dialinkapp.ui.theme.AppTheme
 import com.example.dialinkapp.ui.theme.Dimensions
 
@@ -80,7 +91,8 @@ private fun useSingleColumn(): Boolean =
 @Composable
 internal fun HomePatient(
     navController: NavHostController, onSignOut: () -> Unit, savedState: SavedStateHandle,
-    bell: Bell = Bell.LOADING
+    bell: Bell = Bell.LOADING, nextAppointment: AppointmentsState = AppointmentsState(),
+    onReloadAppointment: () -> Unit = {}
 ) {
     val exchangeSaved by savedState.getLiveData(EXCHANGE_SAVED, false).observeAsState(false)
     fun openOption(route: String) {
@@ -136,9 +148,9 @@ internal fun HomePatient(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
-        // La próxima cita queda pendiente hasta que exista su modelo en Firestore
         HomePatientContent(
-            nextAppointment = null,
+            nextAppointment = nextAppointment,
+            onReloadAppointment = onReloadAppointment,
             onOptionClick = ::openOption,
             exchangeSaved = exchangeSaved,
             modifier = Modifier.padding(paddingValues)
@@ -148,8 +160,9 @@ internal fun HomePatient(
 
 // Contenido sin navegación ni Firebase, para poder usarlo en previews
 @Composable
-fun HomePatientContent(
-    nextAppointment: String?,
+internal fun HomePatientContent(
+    nextAppointment: AppointmentsState,
+    onReloadAppointment: () -> Unit,
     onOptionClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     exchangeSaved: Boolean = false
@@ -175,7 +188,9 @@ fun HomePatientContent(
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            NextAppointmentCard(nextAppointment = nextAppointment)
+            NextAppointmentCard(nextAppointment, onReloadAppointment) {
+                onOptionClick(PATIENT_APPOINTMENTS_ROUTE)
+            }
         }
         items(patientOptions) { option ->
             PatientOptionButton(option = option, onClick = { onOptionClick(option.route) })
@@ -187,36 +202,71 @@ fun HomePatientContent(
 }
 
 @Composable
-private fun NextAppointmentCard(nextAppointment: String?) {
+private fun NextAppointmentCard(state: AppointmentsState, onReload: () -> Unit, onOpen: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val failed = state.load == AppointmentLoad.ERROR || state.load == AppointmentLoad.DENIED
     // Blanco sobre primary (#003D3B): contraste superior a 12:1
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary
+        color = colors.primary,
+        contentColor = colors.onPrimary
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(Dimensions.cardPadding),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)
         ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_calendar_month),
-                contentDescription = null,
-                modifier = Modifier.size(Dimensions.iconLarge)
-            )
-            Spacer(modifier = Modifier.width(Dimensions.spacingMedium))
-            Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_calendar_month),
+                    contentDescription = null,
+                    modifier = Modifier.size(Dimensions.iconLarge)
+                )
+                Spacer(modifier = Modifier.width(Dimensions.spacingMedium))
                 Text(
                     text = "Próxima cita",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.semantics { heading() }
                 )
-                Text(
-                    text = nextAppointment ?: "Aún no disponible en la app",
-                    style = MaterialTheme.typography.bodyLarge
-                )
             }
+            // TalkBack lee los datos juntos. Solo se anuncia el error, para no tapar la confirmación de guardado.
+            Column(Modifier.semantics(mergeDescendants = true) {
+                if (failed) liveRegion = LiveRegionMode.Polite
+            }) {
+                val appointment = state.detail
+                when {
+                    state.load == AppointmentLoad.LOADING -> Text("Consultando tu próxima cita…")
+                    failed -> Text("No se ha podido consultar tu próxima cita.")
+                    appointment == null -> Text("No tienes próximas citas.")
+                    else -> {
+                        val scheduledAt = appointment.details.scheduledAtMillis
+                        val (date, time) = appointmentTime(scheduledAt).split(' ')
+                        Text(timeLeft(scheduledAt, System.currentTimeMillis()),
+                            style = MaterialTheme.typography.titleLarge)
+                        Text("Fecha: $date")
+                        Text("Hora: $time (Madrid)")
+                        // El motivo completo se lee en el detalle
+                        Text("Motivo: ${appointment.details.reason}", maxLines = 3,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Button(
+                onClick = onOpen,
+                modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight),
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.onPrimary, contentColor = colors.primary
+                )
+            ) { Text("Ver mis citas") }
+            OutlinedButton(
+                onClick = onReload,
+                modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight),
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.dp, colors.onPrimary),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onPrimary)
+            ) { Text(if (failed) "Reintentar" else "Actualizar cita") }
         }
     }
 }
@@ -304,7 +354,11 @@ private fun HomePatientContentPreview() {
     AppTheme {
         // Dato ficticio solo para la vista previa
         HomePatientContent(
-            nextAppointment = "Faltan 12 días (dato ficticio)",
+            nextAppointment = AppointmentsState(AppointmentLoad.READY, detail = Appointment(
+                "ficha", "cita", AppointmentDraft(1_893_492_000_000, "Revisión (dato ficticio)", "Sala 1"),
+                AppointmentStatus.SCHEDULED, "", 0, "", 0, ""
+            )),
+            onReloadAppointment = {},
             onOptionClick = {}
         )
     }

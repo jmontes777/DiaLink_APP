@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import com.example.dialinkapp.data.PatientNotice
 import com.example.dialinkapp.data.NoticeType
+import com.example.dialinkapp.screens.appointments.AppointmentMessage
 import com.example.dialinkapp.screens.appointments.AppointmentsState
 import com.example.dialinkapp.ui.theme.Dimensions
 
@@ -43,7 +44,7 @@ internal fun NotificationBell(bell: Bell, onClick: () -> Unit) {
 @Composable
 internal fun NotificationsScreen(
     model: NotificationsViewModel, onBack: () -> Unit,
-    onAppointment: ((String) -> Unit)? = null,
+    onAppointment: (String) -> Unit,
     onOpen: (PatientNotice) -> Unit
 ) {
     val inbox = model.inbox.observeAsState(Inbox()).value
@@ -67,12 +68,10 @@ internal fun NotificationsScreen(
                 }
             }
             items(inbox.notices, key = { it.noticeId }) { notice ->
-                val action: (() -> Unit)? = when {
-                    notice.revisionId == null -> ({ onOpen(notice) })
-                    onAppointment != null -> ({ model.selectAppointment(notice)?.let(onAppointment) })
-                    else -> null
+                NoticeCard(notice) {
+                    if (notice.revisionId == null) onOpen(notice)
+                    else model.selectAppointment(notice)?.let(onAppointment)
                 }
-                NoticeCard(notice, action)
             }
             item {
                 when {
@@ -95,7 +94,7 @@ internal fun NotificationsScreen(
 }
 
 @Composable
-private fun NoticeCard(notice: PatientNotice, onOpen: (() -> Unit)?) {
+private fun NoticeCard(notice: PatientNotice, onOpen: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Card(
         Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
@@ -117,18 +116,14 @@ private fun NoticeCard(notice: PatientNotice, onOpen: (() -> Unit)?) {
             }
             Text(title, style = MaterialTheme.typography.titleLarge)
             Text("${recordLabel(notice.createdAtMillis)} (Madrid)", style = MaterialTheme.typography.bodyMedium)
-            if (onOpen == null) {
-                Text("El detalle de la cita aún no está disponible.")
-            } else {
-                Button(onOpen, Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)) {
-                    Text(if (notice.revisionId == null) "Ver pauta vigente" else "Ver cita")
-                }
+            Button(onOpen, Modifier.fillMaxWidth().heightIn(min = Dimensions.buttonHeight)) {
+                Text(if (notice.revisionId == null) "Ver pauta vigente" else "Ver cita")
             }
         }
     }
 }
 
-// T-19.5.2 incluirá este contenido en AppointmentDetail solo al venir de la bandeja.
+// AppointmentDetail solo incluye este contenido al venir de la bandeja.
 @Composable
 internal fun AppointmentNoticeFeedback(model: NotificationsViewModel, state: AppointmentsState) {
     val selected = model.opened.observeAsState().value ?: return
@@ -137,7 +132,7 @@ internal fun AppointmentNoticeFeedback(model: NotificationsViewModel, state: App
     if (detail.appointmentId != selected.notice.sourceId) return
 
     LaunchedEffect(model, state) { model.appointmentLoaded(state) }
-    if (revision != detail.revisionId) Text("La cita ha cambiado desde este aviso")
+    if (revision != detail.revisionId) AppointmentMessage("La cita ha cambiado desde este aviso")
     if (selected.failed) {
         FormErrorText("No se ha podido marcar el aviso como leído.")
         Button({ model.appointmentLoaded(state) },

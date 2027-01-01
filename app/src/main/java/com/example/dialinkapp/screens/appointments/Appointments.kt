@@ -52,9 +52,10 @@ internal fun AppointmentProgress(load: AppointmentLoad, onRetry: () -> Unit) {
     }
 }
 
+// patient es null cuando el propio paciente consulta sus citas.
 @Composable
 internal fun AppointmentList(
-    patient: String,
+    patient: String?,
     state: AppointmentsState,
     onFilter: (Boolean) -> Unit,
     onRefresh: () -> Unit,
@@ -65,7 +66,7 @@ internal fun AppointmentList(
     val rows = state.visible(now)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Dimensions.screenPadding),
         verticalArrangement = Arrangement.spacedBy(Dimensions.spacingMedium)) {
-        if (state.load != AppointmentLoad.DENIED) item { AppointmentHeading("Citas", patient) }
+        if (patient != null && state.load != AppointmentLoad.DENIED) item { AppointmentHeading("Citas", patient) }
         if (state.load != AppointmentLoad.READY) {
             item { Column { AppointmentProgress(state.load, onRefresh) } }
             return@LazyColumn
@@ -98,7 +99,8 @@ internal fun AppointmentList(
                 shape = MaterialTheme.shapes.large) {
                 Column(Modifier.padding(Dimensions.cardPadding),
                     verticalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)) {
-                    AppointmentSummary(appointment.details, appointment.status, now, full = false)
+                    AppointmentSummary(appointment.details, appointment.status, now, full = false,
+                        ownAppointment = patient == null)
                     Text("Ver detalle", style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary)
                 }
@@ -118,10 +120,14 @@ internal fun AppointmentSummary(
     details: AppointmentDraft,
     status: AppointmentStatus? = null,
     now: Long = System.currentTimeMillis(),
-    full: Boolean = true
+    full: Boolean = true,
+    ownAppointment: Boolean = false
 ) {
     Text(appointmentTime(details.scheduledAtMillis), style = MaterialTheme.typography.titleLarge)
-    Text("Madrid · ${offsetLabel(details.scheduledAtMillis)}", style = MaterialTheme.typography.bodyMedium)
+    // Al paciente solo se le muestra el desfase en la hora que se repite en octubre.
+    val zone = if (ownAppointment && details.toForm().times().size == 1) "Hora de Madrid"
+        else "Madrid · ${offsetLabel(details.scheduledAtMillis)}"
+    Text(zone, style = MaterialTheme.typography.bodyMedium)
     if (status != null) {
         val label = when (status) {
             AppointmentStatus.SCHEDULED -> if (details.scheduledAtMillis < now)
@@ -145,19 +151,19 @@ internal fun AppointmentSummary(
 
 @Composable
 internal fun AppointmentDetail(
-    patient: String,
+    patient: String?,
     appointment: Appointment,
     onRefresh: () -> Unit,
     message: String? = null,
     actions: @Composable () -> Unit = {}
 ) {
     AppointmentPage {
-        AppointmentHeading("Detalle de la cita", patient)
+        if (patient != null) AppointmentHeading("Detalle de la cita", patient)
         if (message != null) AppointmentMessage(message, success = true)
         OutlinedCard(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
             Column(Modifier.padding(Dimensions.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)) {
-                AppointmentSummary(appointment.details, appointment.status)
+                AppointmentSummary(appointment.details, appointment.status, ownAppointment = patient == null)
             }
         }
         actions()
