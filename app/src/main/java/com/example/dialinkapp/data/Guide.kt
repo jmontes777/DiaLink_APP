@@ -57,6 +57,10 @@ private val bellvitgeGuide = GuideResource(
     "Diálisis peritoneal: información para pacientes (PDF)", "Hospital Universitari de Bellvitge",
     "https://bellvitgehospital.cat/sites/default/files/inline-files/ifg-dialisi-peritoneal-cast_0.pdf"
 )
+private val emergencyPhone = GuideResource(
+    "Teléfono único de emergencias 112", "Junta de Andalucía · Emergencias 112",
+    "https://www.juntadeandalucia.es/organismos/ema/areas/emergencias-112/cecem-112-andalucia.html"
+)
 private val baxterVideo = GuideResource(
     "Diálisis peritoneal manual con el sistema Baxter", "Rioja Salud · YouTube",
     "https://www.youtube.com/watch?v=wApGWLJOjbU", isVideo = true
@@ -79,16 +83,19 @@ val patientGuides = listOf(
             GuideSection("Fases de un intercambio", listOf(
                 "Drenaje: sale el líquido que estaba en el abdomen.",
                 "Infusión: entra el líquido nuevo.",
-                "Permanencia: el líquido se queda en el abdomen el tiempo que indica tu pauta."
+                "Permanencia: el líquido se queda en el abdomen el tiempo que indica tu pauta.",
+                "Es un resumen. Tu sistema puede tener pasos intermedios."
             )),
-            GuideSection("Antes de empezar", listOf(
+            GuideSection("Preparación general", listOf(
                 "Elige un lugar limpio, seco y bien iluminado. Cierra puertas y ventanas.",
                 "Prepara todo el material y comprueba la caducidad, la concentración y el estado de la bolsa.",
-                "Lávate las manos y ponte la mascarilla para hacer la conexión.",
-                "Sigue los pasos que aprendiste en tu entrenamiento. Cambian según el sistema que utilices."
+                "La higiene de manos y la mascarilla ayudan a prevenir infecciones. Con el sistema Baxter, por ejemplo, " +
+                    "las manos se desinfectan otra vez después de ponerse la mascarilla.",
+                "El orden exacto depende de tu sistema. Sigue siempre el que aprendiste en tu entrenamiento " +
+                    "y, si dudas, pregunta a tu unidad."
             )),
             GuideSection("Al terminar", listOf(
-                "Observa el aspecto del líquido drenado.",
+                "Observa el aspecto del líquido drenado. Si sale turbio, acude al hospital sin demora con la bolsa.",
                 "Anota el intercambio en «Registrar líquido»."
             ))
         ),
@@ -109,17 +116,22 @@ val patientGuides = listOf(
             GuideSection("Cuidado diario del orificio", listOf(
                 "Revisa y limpia el orificio como te ha enseñado tu equipo, con los productos que te haya indicado.",
                 "Sécalo con una gasa estéril, sin frotar, y mantenlo tapado.",
-                "Sujeta el prolongador para evitar tirones.",
-                "No uses tijeras ni otros objetos cortantes cerca del catéter."
+                "Sujeta el prolongador para evitar tirones."
+            )),
+            GuideSection("Si te acaban de colocar el catéter", listOf(
+                "Pregunta a tu unidad cuándo puedes ducharte y quién debe hacer la cura.",
+                "No uses objetos cortantes cerca del catéter.",
+                "Llama a tu unidad si el apósito se moja, se mancha o se despega."
             )),
             GuideSection("Ducha y baño", listOf(
-                "Si te acaban de colocar el catéter, pregunta cuándo puedes ducharte.",
                 "En la ducha, no dirijas el chorro al orificio ni frotes la zona con esponjas. Haz la cura después.",
-                "Evita la bañera, las piscinas, los lagos y los estanques. Consulta antes de bañarte en el mar."
+                "Rioja Salud aconseja evitar la bañera, las piscinas, los lagos y los estanques.",
+                "Antes de bañarte en el mar, pregunta a tu unidad si puedes y cómo proteger el catéter."
             ))
         ),
-        resources = listOf(riojaCatheter, riojaHands, bellvitgeGuide),
-        warning = "Avisa a tu unidad de diálisis si el orificio está rojo, hinchado, duele, sangra o supura."
+        resources = listOf(riojaCatheter, riojaHands, riojaHabits, bellvitgeGuide),
+        warning = "Contacta de inmediato con tu unidad o acude a Urgencias si el orificio está rojo, hinchado, " +
+            "duele, sangra o supura. Si el catéter se desconecta o pierde líquido, acude al hospital sin demora."
     ),
     Guide(
         id = "healthy-habits",
@@ -130,8 +142,8 @@ val patientGuides = listOf(
         sections = listOf(
             GuideSection("Tu alimentación es personal", listOf(
                 "Las cantidades dependen de tus análisis y de tu tratamiento. Acuérdalas con tu equipo o dietista.",
-                "Proteínas: la diálisis peritoneal puede aumentar lo que necesitas. Pregunta cuánta te conviene.",
-                "Potasio: hay personas que deben limitarlo y otras que necesitan más. No lo cambies por tu cuenta.",
+                "Proteínas: tus necesidades pueden cambiar con la diálisis. Consúltalas con tu equipo.",
+                "Potasio: acuerda con tu equipo qué cantidad necesitas.",
                 "Fósforo: los alimentos procesados suelen llevar aditivos. Busca «fos» en los ingredientes."
             )),
             GuideSection("Sal, líquidos y azúcar", listOf(
@@ -158,32 +170,35 @@ val patientGuides = listOf(
         summary = "Señales de alarma y a quién avisar.",
         image = R.drawable.img_guide_incidents,
         imageDescription = "Bolsa con líquido turbio, señal de aviso y teléfono",
-        warning = "DiaLinkApp no avisa a tu equipo ni atiende urgencias. Si tienes una señal de alarma, " +
-            "llama a tu unidad de diálisis. Si no te atienden, acude a Urgencias. En una emergencia, llama al 112.",
+        warning = "DiaLinkApp no avisa a tu equipo ni atiende urgencias. Registrar un dato no es pedir ayuda. " +
+            "Si te encuentras muy mal o empeoras rápido, no esperes una respuesta: acude a Urgencias o llama al 112.",
         sections = listOf(
-            GuideSection("Contacta sin esperar", listOf(
-                "El líquido drenado sale turbio o con un color extraño. Guarda la bolsa para enseñarla.",
+            GuideSection("Acude al hospital sin demora", listOf(
+                "El líquido drenado está turbio. No esperes a que te atiendan por teléfono. Lleva la bolsa drenada.",
+                "El líquido drenado es rojo intenso u oscuro.",
+                "El catéter o la línea se ha desconectado, o se escapa líquido por ellos.",
+                "El manguito, la pieza que sujeta el catéter, se ha salido del cuerpo.",
+                "No consigues que el líquido entre o salga. No intentes resolverlo por tu cuenta."
+            )),
+            GuideSection("Contacta de inmediato con tu unidad o acude a Urgencias", listOf(
+                "Dudas de si el líquido es transparente o su color te parece raro.",
                 "Tienes dolor abdominal, fiebre, escalofríos, náuseas o vómitos.",
-                "El orificio está rojo, hinchado, duele o supura."
+                "El orificio está rojo, hinchado, duele, sangra o supura."
             )),
-            GuideSection("Acude con urgencia", listOf(
-                "El catéter se ha desconectado, se ha salido o pierde líquido.",
-                "El líquido drenado es rojo intenso.",
-                "Si hay sangrado o salida de líquido por el orificio, cubre el apósito con una toalla limpia y acude."
-            )),
-            GuideSection("Llama para consultar", listOf(
-                "El líquido tarda más de lo normal en entrar o salir. No intentes resolverlo por tu cuenta.",
-                "El líquido drenado tiene un tono rosado.",
-                "El apósito está mojado, manchado o despegado.",
-                "Tienes estreñimiento, diarrea, hinchazón o un cambio de peso que no esperabas.",
+            GuideSection("Llama a tu unidad para consultar", listOf(
+                "El líquido entra o sale, pero más despacio de lo habitual.",
+                "El líquido drenado es ligeramente rosado. Si aumenta la sangre o no se aclara en 24 horas, acude al hospital.",
+                "Has rozado la conexión del prolongador o has olvidado cerrar su llave.",
+                "Tienes diarrea o estreñimiento.",
+                "Notas hinchazón o un cambio de peso que no esperabas. No cambies las bolsas por tu cuenta.",
                 "Notas un bulto nuevo en la ingle o el abdomen."
             )),
             GuideSection("Ten a mano", listOf(
                 "El teléfono y el horario de tu unidad de diálisis.",
-                "La bolsa drenada y tus últimos registros, por si te los piden."
+                "Tus últimos registros, por si te los piden."
             ))
         ),
-        resources = listOf(riojaIncidents, niddkDialysis, bellvitgeGuide)
+        resources = listOf(riojaIncidents, riojaCatheter, niddkDialysis, emergencyPhone)
     ),
     Guide(
         id = "resources",
@@ -194,13 +209,14 @@ val patientGuides = listOf(
         sections = listOf(
             GuideSection("Antes de abrirlos", listOf(
                 "Se abren fuera de DiaLinkApp y necesitan conexión a Internet.",
-                "Cada centro trabaja de forma distinta. Si algo no coincide con lo que te han enseñado, sigue a tu equipo.",
-                "El vídeo muestra el sistema Baxter. Tu sistema puede ser otro."
+                "Si algo no coincide con lo que te han enseñado, sigue a tu equipo.",
+                "El vídeo muestra el sistema Baxter como ejemplo. Tu sistema puede ser otro.",
+                "No necesitas ver el vídeo para usar las guías: lo esencial está escrito en «Diálisis peritoneal en casa»."
             ))
         ),
         resources = listOf(
             baxterVideo, riojaBaxter, riojaHands, riojaCatheter, riojaHabits, riojaIncidents,
-            niddkDialysis, niddkFood, bellvitgeGuide
+            niddkDialysis, niddkFood, bellvitgeGuide, emergencyPhone
         )
     )
 )

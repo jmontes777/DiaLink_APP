@@ -211,11 +211,16 @@ class PatientAccessibilityTest {
             compose.runOnIdle { screen = "guideDetail" }
             backIsReachable()
             findInList("DiaLinkApp no avisa a tu equipo")
-            findInList("Acude con urgencia")
+            findInList("Registrar un dato no es pedir ayuda")
+            findInList("Acude al hospital sin demora")
+            findInList("El líquido drenado está turbio")
+            findInList("Contacta de inmediato con tu unidad")
             findInList("No sustituye las indicaciones")
+            findInList("No los apliques sin consultarlo")
             findInList("Posibles incidencias durante la diálisis peritoneal")
             compose.onNodeWithText("Posibles incidencias durante la diálisis peritoneal", substring = true)
                 .assertHeightIsAtLeast(56.dp)
+            findInList("Teléfono único de emergencias 112")
 
             compose.runOnIdle { screen = "guideMissing" }
             backIsReachable()

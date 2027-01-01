@@ -53,6 +53,9 @@ const val PATIENT_GUIDE_DETAIL_ROUTE = "GuideDetail"
 
 private const val GUIDE_NOTICE =
     "Información general. No sustituye las indicaciones de tu equipo sanitario ni tu pauta."
+private const val SOURCES_NOTICE =
+    "Son páginas de otros centros y pueden incluir procedimientos o tratamientos que no son los tuyos. " +
+        "No los apliques sin consultarlo con tu equipo."
 
 // ---------- Listado ----------
 
@@ -193,6 +196,7 @@ private fun GuideDetailContent(
                 modifier = Modifier.semantics { heading() }
             )
         }
+        item { InfoMessage(SOURCES_NOTICE) }
         items(guide.resources, key = { it.url }) { resource ->
             Column(verticalArrangement = Arrangement.spacedBy(Dimensions.spacingSmall)) {
                 ResourceCard(resource) { onOpen(resource.url) }
