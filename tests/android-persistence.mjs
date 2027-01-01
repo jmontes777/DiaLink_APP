@@ -18,6 +18,7 @@ assert.equal(process.env.GCLOUD_PROJECT, projectId);
 assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9099');
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080');
 const firebaseOnly = process.argv.includes('--firebase-only');
+const appointmentOnly = process.env.DIALINK_APPOINTMENT_ONLY === '1';
 const doctorOnly = process.env.DIALINK_DOCTOR_ONLY === '1';
 const prescriptionOnly = process.env.DIALINK_PRESCRIPTION_ONLY === '1';
 const liquidOnly = process.env.DIALINK_LIQUID_ONLY === '1';
@@ -104,7 +105,9 @@ const inactiveNurse = await account();
 const recordsOnly = process.env.DIALINK_RECORDS_ONLY === '1';
 // M-01: modo independiente para el historial del paciente (solo lectura).
 const historyOnly = process.env.DIALINK_HISTORY_ONLY === '1';
-assert.ok([recordsOnly, historyOnly, doctorOnly, prescriptionOnly, liquidOnly, admissionOnly, activationOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
+assert.ok([recordsOnly, historyOnly, doctorOnly, prescriptionOnly, liquidOnly, admissionOnly, activationOnly,
+  appointmentOnly].filter(Boolean).length <= 1, 'Elige un solo modo de integración');
+assert.ok(!appointmentOnly || !firebaseOnly, 'La prueba de FirestoreRepo requiere el AVD');
 const secondDoctor = doctorOnly ? await account() : null;
 const doctorApp = doctorOnly ? initializeApp({ projectId, apiKey: 'demo-dialink-only' }, 'doctor-test') : null;
 const env = await initializeTestEnvironment({ projectId, firestore: { host: '127.0.0.1', port: 8080 } });
@@ -166,6 +169,16 @@ try {
       patientUid: other.uid, patientId: 'patient002', createdAt: now, recordedAt: now,
       weightKg: 70, systolic: 120, diastolic: 80, orificeStatus: 'GOOD', status: 'PENDING',
     });
+    if (appointmentOnly) {
+      batch.set(doc(db, 'patients/patient001/appointments', randomUUID()), {
+        scheduledAt: Timestamp.fromMillis(now.toMillis() - 60000), reason: 'Prueba', location: 'Sala',
+        notes: '', status: 'SCHEDULED', createdBy: doctor.uid, createdAt: now,
+        updatedBy: doctor.uid, updatedAt: now, revisionId: randomUUID(),
+      });
+      // Una clave ocupada debe impedir también el alta de la cita.
+      const key = 'appointment_11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222';
+      batch.set(doc(db, 'users', patient.uid, 'notifications', key), { fixture: true });
+    }
     if (historyOnly || doctorOnly) {
       // Datos ficticios del historial: validado, antiguo sin status y pendiente.
       const owner = { patientUid: patient.uid, patientId: 'patient001' };
@@ -284,7 +297,8 @@ try {
   }
 
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
-  const journeys = firebaseOnly ? [] : activationOnly ? ['activationJourney', 'registerDoctor', 'registerNurse']
+  const journeys = firebaseOnly ? [] : appointmentOnly ? ['appointmentPersistence']
+    : activationOnly ? ['activationJourney', 'registerDoctor', 'registerNurse']
     : liquidOnly ? ['patientJourney', 'liquidJourney']
     : prescriptionOnly ? ['prescriptionJourney', 'readPrescriptionJourney', 'notificationPages',
         'notificationOffline', 'notificationLive']
@@ -377,7 +391,24 @@ try {
       adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/professional', resolve('.cache'));
     }
   }
-  if (doctorOnly) {
+  if (appointmentOnly) {
+    await env.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      const visits = await getDocsFromServer(collection(db, 'patients/patient001/appointments'));
+      assert.equal(visits.size, 2);
+      const notices = await getDocsFromServer(collection(db, 'users', patient.uid, 'notifications'));
+      assert.equal(notices.size, 5);
+      assert.deepEqual(notices.docs.filter(d => !d.get('fixture')).map(d => d.get('type')).sort(),
+        ['APPOINTMENT_CANCELLED', 'APPOINTMENT_CREATED', 'APPOINTMENT_UPDATED', 'PRESCRIPTION_CREATED']);
+      const cancelled = visits.docs.find(d => d.get('status') === 'CANCELLED');
+      const key = 'appointment_' + cancelled.id + '_' + cancelled.get('revisionId');
+      assert.deepEqual(notices.docs.find(d => d.id === key).data(), {
+        type: 'APPOINTMENT_CANCELLED', patientId: 'patient001', sourceId: cancelled.id,
+        createdAt: cancelled.get('updatedAt'), readAt: null,
+      });
+    });
+    console.log('Citas y avisos verificados en Firestore local.');
+  } else if (doctorOnly) {
     const auth = getAuth(doctorApp);
     const db = getFirestore(doctorApp);
     await signInWithEmailAndPassword(auth, nurse.email, password);

@@ -54,6 +54,13 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.dialinkapp.data.IncidentSource
 import com.example.dialinkapp.data.Publication
+import com.example.dialinkapp.data.AppointmentAction
+import com.example.dialinkapp.data.AppointmentDraft
+import com.example.dialinkapp.data.AppointmentStatus
+import com.example.dialinkapp.data.PrescriptionForm
+import com.example.dialinkapp.repository.AppointmentResult
+import com.example.dialinkapp.repository.prepareAppointment
+import kotlinx.coroutines.async
 import com.example.dialinkapp.data.PrescriptionNotice
 import com.example.dialinkapp.screens.patient.NotificationsScreen
 import com.example.dialinkapp.screens.patient.NotificationsViewModel
@@ -122,6 +129,65 @@ class AndroidPersistenceTest {
             auth.signOut()
             runBlocking { db.terminate().await() }
             app.delete()
+        }
+    }
+
+    @Test
+    fun appointmentPersistence() = withLocalFirebase { auth, db ->
+        runBlocking {
+            val args = InstrumentationRegistry.getArguments()
+            suspend fun login(key: String) = auth.signInWithEmailAndPassword(
+                args.getString(key)!!, args.getString("password")!!
+            ).await().user!!.uid
+            val repo = FirestoreRepo()
+            val id = "patient001"
+            val doctor = login("doctorEmail")
+            expectDenied { repo.loadAppointments(doctor, "patient002") }
+            val old = repo.loadAppointments(doctor, id).single()
+            check(repo.loadNextAppointment(doctor, id) == null)
+            val complete = prepareAppointment(id, AppointmentAction.COMPLETE, old.details, old)
+            check(repo.saveAppointment(doctor, complete) == AppointmentResult.SAVED)
+            check(repo.saveAppointment(doctor, complete) == AppointmentResult.ALREADY_APPLIED)
+            val draft = AppointmentDraft(System.currentTimeMillis() + 3600000, "Consulta", "Sala")
+            val create = prepareAppointment(id, AppointmentAction.CREATE, draft)
+            val blocked = create.copy(appointmentId = "11111111-1111-4111-8111-111111111111",
+                revisionId = "22222222-2222-4222-8222-222222222222")
+            expectDenied { repo.saveAppointment(doctor, blocked) }
+            check(repo.loadAppointment(doctor, blocked.appointmentId, id) == null)
+            check(repo.saveAppointment(doctor, create) == AppointmentResult.SAVED)
+            check(repo.saveAppointment(doctor, create) == AppointmentResult.ALREADY_APPLIED)
+            val original = checkNotNull(repo.loadNextAppointment(doctor, id))
+            val edits = listOf("A", "B").map {
+                prepareAppointment(id, AppointmentAction.UPDATE, draft.copy(location = it), original)
+            }
+            val results = edits.map { async { repo.saveAppointment(doctor, it) } }.map { it.await() }
+            check(results.toSet() == setOf(AppointmentResult.SAVED, AppointmentResult.CONFLICT))
+            val edited = checkNotNull(repo.loadAppointment(doctor, create.appointmentId, id))
+            check(edited.revisionId == edits[results.indexOf(AppointmentResult.SAVED)].revisionId)
+            val cancel = prepareAppointment(id, AppointmentAction.CANCEL, edited.details, edited)
+            check(repo.saveAppointment(doctor, cancel) == AppointmentResult.SAVED)
+            check(repo.saveAppointment(doctor, cancel) == AppointmentResult.ALREADY_APPLIED)
+            check(repo.saveAppointment(doctor, create) == AppointmentResult.CONFLICT)
+            val publication = Publication(java.util.UUID.randomUUID().toString(), null,
+                PrescriptionForm("1", "1", "Prueba", "1"))
+            check(!FirestoreRepo(doctor).publishPrescription(id, publication).conflict)
+
+            val nurse = login("nurseEmail")
+            val list = repo.loadAppointments(nurse, id)
+            check(list.map { it.status } == listOf(AppointmentStatus.CANCELLED, AppointmentStatus.COMPLETED))
+            check(runCatching { repo.saveAppointment(nurse, create) }.exceptionOrNull() is SecurityException)
+            val patient = login("email")
+            check(repo.loadAppointments(patient) == list)
+            check(repo.loadAppointment(patient, create.appointmentId) == list.first())
+            check(runCatching { repo.loadAppointments(patient, "patient002") }.exceptionOrNull() is SecurityException)
+            check(runCatching { repo.saveAppointment(patient, create) }.exceptionOrNull() is SecurityException)
+            db.disableNetwork().await()
+            try {
+                check(runCatching { repo.loadNextAppointment(patient) }.exceptionOrNull() is FirebaseFirestoreException)
+            } finally {
+                db.enableNetwork().await()
+            }
+            check(repo.loadAppointments(login("otherEmail")).isEmpty())
         }
     }
 

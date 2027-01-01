@@ -1,6 +1,11 @@
 package com.example.dialinkapp.repository
 
 import android.content.pm.ApplicationInfo
+import com.example.dialinkapp.data.Appointment
+import com.example.dialinkapp.data.AppointmentAction
+import com.example.dialinkapp.data.AppointmentDraft
+import com.example.dialinkapp.data.AppointmentRequest
+import com.example.dialinkapp.data.AppointmentStatus
 import com.example.dialinkapp.data.AdmissionForm
 import com.example.dialinkapp.data.AdmissionReceipt
 import com.example.dialinkapp.data.NurseOption
@@ -54,6 +59,77 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
 import java.util.Date
+import java.util.UUID
+
+internal enum class AppointmentResult { SAVED, ALREADY_APPLIED, CONFLICT }
+
+private val appointmentUuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
+// Llamar una sola vez al confirmar. El reintento conserva la petición completa.
+internal fun prepareAppointment(
+    patientId: String,
+    action: AppointmentAction,
+    details: AppointmentDraft,
+    original: Appointment? = null
+): AppointmentRequest {
+    require((action == AppointmentAction.CREATE) == (original == null))
+    require(original == null || original.patientId == patientId)
+    val draft = if (action == AppointmentAction.CREATE || action == AppointmentAction.UPDATE) {
+        details.copy(reason = details.reason.trim(), location = details.location.trim(), notes = details.notes.trim())
+    } else details
+    return AppointmentRequest(
+        patientId, original?.appointmentId ?: UUID.randomUUID().toString(), action, draft,
+        original?.revisionId, UUID.randomUUID().toString()
+    )
+}
+
+internal fun List<Appointment>.orderedAppointments(now: Long): List<Appointment> {
+    val (upcoming, history) = partition {
+        it.status == AppointmentStatus.SCHEDULED && it.details.scheduledAtMillis >= now
+    }
+    return upcoming.sortedWith(compareBy({ it.details.scheduledAtMillis }, { it.appointmentId })) +
+        history.sortedWith(compareByDescending<Appointment> { it.details.scheduledAtMillis }.thenBy { it.appointmentId })
+}
+
+private val AppointmentAction.status get() = when (this) {
+    AppointmentAction.CREATE, AppointmentAction.UPDATE -> AppointmentStatus.SCHEDULED
+    AppointmentAction.CANCEL -> AppointmentStatus.CANCELLED
+    AppointmentAction.COMPLETE -> AppointmentStatus.COMPLETED
+}
+
+internal fun AppointmentRequest.validate() {
+    require(patientId.isNotBlank() && '/' !in patientId)
+    require(appointmentUuid.matches(appointmentId) && appointmentUuid.matches(revisionId))
+    require((action == AppointmentAction.CREATE) == (expectedRevisionId == null))
+    require(expectedRevisionId == null || (appointmentUuid.matches(expectedRevisionId) && expectedRevisionId != revisionId))
+    val visible = Regex("""[^\s\p{Z}\p{C}]""")
+    require(details.reason.length <= 200 && visible.containsMatchIn(details.reason))
+    require(details.location.length <= 200 && visible.containsMatchIn(details.location))
+    require(details.notes.length <= 1000)
+}
+
+// null indica que aún hay que escribir. Las reglas vuelven a validar con request.time.
+internal fun AppointmentRequest.checkCurrent(current: Appointment?, uid: String, now: Long): AppointmentResult? {
+    if (current != null && current.revisionId == revisionId) {
+        val same = current.updatedBy == uid && current.details == details && current.status == action.status &&
+            (action != AppointmentAction.CREATE ||
+                (current.createdBy == uid && current.createdAtMillis == current.updatedAtMillis))
+        return if (same) AppointmentResult.ALREADY_APPLIED else AppointmentResult.CONFLICT
+    }
+    if (current?.revisionId != expectedRevisionId || (current != null && current.status != AppointmentStatus.SCHEDULED)) {
+        return AppointmentResult.CONFLICT
+    }
+    when (action) {
+        AppointmentAction.CREATE -> require(details.scheduledAtMillis > now)
+        AppointmentAction.UPDATE -> {
+            val previous = requireNotNull(current).details
+            require(previous != details && previous.scheduledAtMillis > now && details.scheduledAtMillis > now)
+        }
+        AppointmentAction.CANCEL -> require(current?.details == details)
+        AppointmentAction.COMPLETE -> require(current?.details == details && details.scheduledAtMillis <= now)
+    }
+    return null
+}
 
 internal enum class ActivationStatus { WAITING, VERIFIED, COMPLETED }
 
@@ -570,6 +646,124 @@ internal class FirestoreRepo(private val doctorUid: String? = null) {
         }.await()
         // Nunca presentar el borrador local como vigente, ni siquiera si se confirmó la escritura.
         return PublicationResult(checkNotNull(loadPrescription(patientId)), conflict)
+    }
+
+    private fun checkAppointmentSession(uid: String) {
+        if (FirebaseAuth.getInstance().currentUser?.uid != uid || (doctorUid != null && doctorUid != uid)) {
+            throw SecurityException()
+        }
+    }
+
+    private suspend fun appointmentCollection(uid: String, patientId: String?): CollectionReference {
+        checkAppointmentSession(uid)
+        val profile = readServerProfile(uid) ?: throw SecurityException()
+        if (profile["active"] != true || (doctorUid != null && profile["role"] != "NEPHROLOGIST")) {
+            throw SecurityException()
+        }
+        val id = when (profile["role"]) {
+            "PATIENT" -> {
+                if (patientId != null) throw SecurityException()
+                profile["patientId"] as? String ?: throw SecurityException()
+            }
+            "NURSE", "NEPHROLOGIST" -> patientId ?: throw SecurityException()
+            else -> throw SecurityException()
+        }
+        if (id.isBlank() || '/' in id) throw SecurityException()
+        checkAppointmentSession(uid)
+        // Cada lectura de citas exige en reglas la ficha activa, el vínculo recíproco y la asignación.
+        return FirebaseFirestore.getInstance().collection("patients").document(id).collection("appointments")
+    }
+
+    private fun DocumentSnapshot.appointment(): Appointment {
+        val revision = checkNotNull(getString("revisionId"))
+        check(appointmentUuid.matches(id) && appointmentUuid.matches(revision))
+        return Appointment(
+            checkNotNull(reference.parent.parent).id, id,
+            AppointmentDraft(timeMillis("scheduledAt"), checkNotNull(getString("reason")),
+                checkNotNull(getString("location")), checkNotNull(getString("notes"))),
+            AppointmentStatus.valueOf(checkNotNull(getString("status"))),
+            checkNotNull(getString("createdBy")), timeMillis("createdAt"),
+            checkNotNull(getString("updatedBy")), timeMillis("updatedAt"), revision
+        )
+    }
+
+    suspend fun loadNextAppointment(uid: String, patientId: String? = null): Appointment? =
+        appointmentCollection(uid, patientId)
+            .whereEqualTo("status", AppointmentStatus.SCHEDULED.name)
+            .whereGreaterThanOrEqualTo("scheduledAt", Timestamp.now())
+            .orderBy("scheduledAt").limit(1)
+            .serverDocuments(uid).singleOrNull()?.appointment()
+
+    suspend fun loadAppointments(uid: String, patientId: String? = null): List<Appointment> =
+        appointmentCollection(uid, patientId)
+            .orderBy("scheduledAt", Query.Direction.DESCENDING)
+            .serverDocuments(uid).map { it.appointment() }.orderedAppointments(System.currentTimeMillis())
+
+    suspend fun loadAppointment(uid: String, appointmentId: String, patientId: String? = null): Appointment? {
+        require(appointmentUuid.matches(appointmentId))
+        val doc = appointmentCollection(uid, patientId).document(appointmentId).get(Source.SERVER).await()
+        checkAppointmentSession(uid)
+        check(!doc.metadata.isFromCache && !doc.metadata.hasPendingWrites())
+        return if (doc.exists()) doc.appointment() else null
+    }
+
+    suspend fun saveAppointment(uid: String, request: AppointmentRequest): AppointmentResult {
+        checkAppointmentSession(uid)
+        request.validate()
+        val db = FirebaseFirestore.getInstance()
+        val patient = db.collection("patients").document(request.patientId)
+        val ref = patient.collection("appointments").document(request.appointmentId)
+        val result = db.runTransaction { transaction ->
+            checkAppointmentSession(uid)
+            val profile = transaction.get(db.collection("users").document(uid))
+            val file = transaction.get(patient)
+            if (profile.get("active") != true || profile.get("role") != "NEPHROLOGIST" ||
+                file.get("accountActivated") != true || file.get("nephrologistId") != uid) {
+                throw SecurityException()
+            }
+            val patientUid = file.getString("uid") ?: throw SecurityException()
+            require(patientUid.isNotBlank() && '/' !in patientUid)
+            val saved = transaction.get(ref)
+            val current = if (saved.exists()) saved.appointment() else null
+            checkAppointmentSession(uid)
+            request.checkCurrent(current, uid, System.currentTimeMillis())?.let { return@runTransaction it }
+
+            val timestamp = FieldValue.serverTimestamp()
+            val fields = mutableMapOf<String, Any>(
+                "status" to request.action.status.name, "revisionId" to request.revisionId,
+                "updatedBy" to uid, "updatedAt" to timestamp
+            )
+            if (request.action == AppointmentAction.CREATE || request.action == AppointmentAction.UPDATE) {
+                fields["scheduledAt"] = Timestamp(Date(request.details.scheduledAtMillis))
+                fields["reason"] = request.details.reason
+                fields["location"] = request.details.location
+                fields["notes"] = request.details.notes
+            }
+            if (request.action == AppointmentAction.CREATE) {
+                fields["createdBy"] = uid
+                fields["createdAt"] = timestamp
+                transaction.set(ref, fields)
+            } else {
+                transaction.update(ref, fields)
+            }
+
+            val type = when (request.action) {
+                AppointmentAction.CREATE -> "APPOINTMENT_CREATED"
+                AppointmentAction.UPDATE -> "APPOINTMENT_UPDATED"
+                AppointmentAction.CANCEL -> "APPOINTMENT_CANCELLED"
+                AppointmentAction.COMPLETE -> null
+            }
+            if (type != null) {
+                val key = "appointment_${request.appointmentId}_${request.revisionId}"
+                transaction.set(notifications(patientUid).document(key), mapOf(
+                    "type" to type, "patientId" to request.patientId, "sourceId" to request.appointmentId,
+                    "createdAt" to timestamp, "readAt" to null
+                ))
+            }
+            AppointmentResult.SAVED
+        }.await()
+        checkAppointmentSession(uid)
+        return result
     }
 
     private fun DocumentSnapshot.timeMillis(field: String): Long =
