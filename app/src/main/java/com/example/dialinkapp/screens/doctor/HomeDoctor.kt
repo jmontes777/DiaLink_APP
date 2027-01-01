@@ -121,9 +121,11 @@ internal fun HomeDoctor(uid: String, onSignOut: () -> Unit) {
                     open(RECORDS)
                 }
             }
-            appointmentScreens(nav, uid) { id ->
-                (panel as? NurseState.Loaded)?.patients?.find { it.id == id }
+            appointmentScreens(nav, uid, createEditor = { AppointmentEditorViewModel(uid, it) }) { id, content ->
+                val patient = (panel as? NurseState.Loaded)?.patients?.find { it.id == id }
                     ?: report?.incident?.patient?.takeIf { it.id == id }
+                if (patient == null) Text("Esta ficha ya no está disponible.")
+                else content(patient)
             }
             composable("$PRESCRIPTION/{patientId}") { file ->
                 val id = file.arguments?.getString("patientId")

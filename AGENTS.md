@@ -269,6 +269,12 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - Interpretar el día del selector y los minutos en Madrid. En marzo rechazar la hora inexistente y en octubre elegir entre los dos desfases. Las vencidas quedan pendientes de confirmar. Solo se modifican programadas futuras. Cancelar y marcar como realizada requieren confirmación expresa.
 - Conservar la petición completa ante respuesta incierta. Tras conflicto mostrar la cita recargada y revisar el borrador antes de volver a confirmar. Al perder acceso descartar los datos. Las pruebas focalizadas son `AppointmentViewModelTest` y `AppointmentScreenTest`. La interfaz usa datos ficticios sin Firebase. Quedan pendientes los otros perfiles, la bandeja y la integración de T-19.7.
 
+### Consulta de citas por enfermería (T-19.5.1)
+
+- [T-19.5.1](T-19.5.1.md) conecta «Citas» junto a «Pauta de diálisis» en la ficha asignada. En `appointmentScreens` solo nefrología proporciona `createEditor`. Sin editor se registran únicamente listado y detalle, con `FirestoreRepo()`, UID de sesión y ficha seleccionada. No añadir acciones de gestión en enfermería.
+- Al reanudar la consulta se relee el servidor. Al pausar o salir se cancelan las cargas y se descartan los datos. El filtro se conserva en la misma entrada. Para la futura consulta de paciente usar rutas sin ficha y `patientId = null`.
+- En T-19.7 ejecutar `AppointmentScreenTest` y la integración con reasignación y cambio de sesión. Revisar mensajes de validación, identificadores técnicos visibles, zona horaria, desplazamiento completo y TalkBack al 200 %.
+
 ### Reglas de seguridad obligatorias
 - Denegar acceso si Firebase falla, no hay usuario autenticado, falta su perfil, está inactivo, el rol es desconocido o falla su lectura. Nunca asignar por defecto el rol paciente ni simular autenticación correcta en producción.
 - No autorizar por listas de correos ni confiar en rutas UI. Aplicar reglas Firestore de mínimo privilegio y autorización del backend por UID, rol y asignaciones clínicas. Impedir que el cliente cambie su rol, vinculación o equipo.

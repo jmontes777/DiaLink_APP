@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -17,7 +18,8 @@ private const val LIST = "appointments"
 private const val DETAIL = "appointment"
 private const val NEW = "newAppointment"
 private const val EDIT = "editAppointment"
-internal val appointmentRoutes = listOf(LIST, DETAIL, NEW, EDIT)
+private val readRoutes = listOf(LIST, DETAIL)
+internal val appointmentRoutes = readRoutes + listOf(NEW, EDIT)
 
 internal fun NavHostController.showAppointments(id: String) {
     navigate("$LIST/${Uri.encode(id)}") { launchSingleTop = true }
@@ -30,54 +32,72 @@ internal fun NavHostController.scheduleAppointment(id: String) {
 internal fun NavGraphBuilder.appointmentScreens(
     nav: NavHostController,
     uid: String,
-    createReader: (String) -> AppointmentsViewModel = { AppointmentsViewModel(uid, it, FirestoreRepo(uid)) },
-    createEditor: (String) -> AppointmentEditorViewModel = { AppointmentEditorViewModel(uid, it) },
-    patientFor: (String) -> AssignedPatient?
+    createEditor: ((String) -> AppointmentEditorViewModel)? = null,
+    createReader: (String) -> AppointmentsViewModel = {
+        AppointmentsViewModel(uid, it, if (createEditor == null) FirestoreRepo() else FirestoreRepo(uid))
+    },
+    withPatient: @Composable (String, @Composable (AssignedPatient) -> Unit) -> Unit
 ) {
-    for (route in appointmentRoutes) {
+    val routes = if (createEditor == null) readRoutes else appointmentRoutes
+    for (route in routes) {
         val path = "$route/{patientId}" + if (route == LIST || route == NEW) "" else "/{appointmentId}"
         composable(path) { entry ->
             val id = checkNotNull(entry.arguments?.getString("patientId"))
-            val patient = patientFor(id)
-            if (patient == null) {
-                Text("Esta ficha ya no está disponible.")
-                return@composable
-            }
-            val label = "${patient.name} ${patient.surname} · Ficha $id"
-            val encoded = Uri.encode(id)
-            val appointmentId = entry.arguments?.getString("appointmentId")
-            val reader = viewModel<AppointmentsViewModel>(key = "read:$uid:$id") {
-                createReader(id)
-            }
-            val data by reader.state.observeAsState(AppointmentsState())
-            DisposableEffect(reader) {
-                if (route == LIST) reader.refresh()
-                if (appointmentId != null) reader.openAppointment(appointmentId)
-                onDispose { reader.clear() }
-            }
-            if (route == LIST) {
-                AppointmentList(label, data, reader::selectFilter, reader::refresh,
-                    { nav.navigate("$DETAIL/$encoded/$it") { launchSingleTop = true } },
-                    { nav.scheduleAppointment(id) })
-                return@composable
-            }
-            val editor = viewModel<AppointmentEditorViewModel>(key = "edit:$uid:$id") {
-                createEditor(id)
-            }
-            val saved by entry.savedStateHandle.getLiveData("saved", false).observeAsState(false)
-            DoctorAppointment(label, route == DETAIL, appointmentId, saved, reader, editor,
-                onModify = { nav.navigate("$EDIT/$encoded/$appointmentId") { launchSingleTop = true } },
-                onDetail = { target, success ->
-                    if (nav.currentBackStackEntry == entry) {
-                        nav.navigate("$DETAIL/$encoded/$target") {
-                            // Sustituir formulario y detalle previo para volver al listado o a la incidencia.
-                            popUpTo(if (route == EDIT) "$DETAIL/{patientId}/{appointmentId}" else path) {
-                                inclusive = true
-                            }
-                        }
-                        nav.currentBackStackEntry?.savedStateHandle?.set("saved", success)
+            withPatient(id) screen@{ patient ->
+                val name = "${patient.name} ${patient.surname}"
+                val label = if (createEditor == null) name else "$name · Ficha $id"
+                val encoded = Uri.encode(id)
+                val appointmentId = entry.arguments?.getString("appointmentId")
+                val reader = viewModel<AppointmentsViewModel>(key = "read:$uid:$id") {
+                    createReader(id)
+                }
+                val data by reader.state.observeAsState(AppointmentsState())
+                fun load() {
+                    if (route == LIST) reader.refresh()
+                    if (appointmentId != null) reader.openAppointment(appointmentId)
+                }
+                if (createEditor == null) {
+                    LifecycleResumeEffect(reader) {
+                        load()
+                        onPauseOrDispose { reader.clear() }
                     }
-                })
+                } else {
+                    DisposableEffect(reader) {
+                        load()
+                        onDispose { reader.clear() }
+                    }
+                }
+                if (route == LIST) {
+                    AppointmentList(label, data, reader::selectFilter, reader::refresh,
+                        { nav.navigate("$DETAIL/$encoded/$it") { launchSingleTop = true } },
+                        onCreate = if (createEditor == null) null else ({ nav.scheduleAppointment(id) }))
+                    return@screen
+                }
+                if (createEditor == null) {
+                    val retry = { reader.openAppointment(checkNotNull(appointmentId)) }
+                    val appointment = data.detail
+                    if (appointment == null) AppointmentPage { AppointmentProgress(data.load, retry) }
+                    else AppointmentDetail(label, appointment, retry)
+                    return@screen
+                }
+                val editor = viewModel<AppointmentEditorViewModel>(key = "edit:$uid:$id") {
+                    createEditor(id)
+                }
+                val saved by entry.savedStateHandle.getLiveData("saved", false).observeAsState(false)
+                DoctorAppointment(label, route == DETAIL, appointmentId, saved, reader, editor,
+                    onModify = { nav.navigate("$EDIT/$encoded/$appointmentId") { launchSingleTop = true } },
+                    onDetail = { target, success ->
+                        if (nav.currentBackStackEntry == entry) {
+                            nav.navigate("$DETAIL/$encoded/$target") {
+                                // Sustituir formulario y detalle previo para volver al listado o a la incidencia.
+                                popUpTo(if (route == EDIT) "$DETAIL/{patientId}/{appointmentId}" else path) {
+                                    inclusive = true
+                                }
+                            }
+                            nav.currentBackStackEntry?.savedStateHandle?.set("saved", success)
+                        }
+                    })
+            }
         }
     }
 }

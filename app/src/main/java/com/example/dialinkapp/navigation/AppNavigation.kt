@@ -22,6 +22,8 @@ import androidx.navigation.NavType
 import com.example.dialinkapp.AuthState
 import com.example.dialinkapp.AuthViewModel
 import com.example.dialinkapp.UserRole
+import com.example.dialinkapp.screens.appointments.appointmentScreens
+import com.example.dialinkapp.screens.appointments.showAppointments
 import com.example.dialinkapp.screens.authentication.LoginPage
 import com.example.dialinkapp.screens.authentication.SignUpPage
 import com.example.dialinkapp.screens.authentication.VerificationPage
@@ -258,6 +260,7 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                                 state = model.state.observeAsState(NurseState.Loading).value,
                                 patientId = entry.arguments?.getString("patientId"),
                                 onRetry = reload,
+                                onAppointments = { navController.showAppointments(it) },
                                 onPrescription = { id ->
                                     navController.navigate("$NURSE_PRESCRIPTION/${Uri.encode(id)}") {
                                         launchSingleTop = true
@@ -269,6 +272,19 @@ fun AppNavigation(authViewModel: AuthViewModel = viewModel()) {
                                     }
                                 }
                             )
+                        }
+                    }
+                    appointmentScreens(navController, session.uid) { id, content ->
+                        val panel = model.state.observeAsState(NurseState.Loading).value
+                        NurseScaffold(
+                            onSignOut = authViewModel::signOut,
+                            onBack = { navController.popBackStack() },
+                            onHome = { navController.popBackStack(HOME_NURSE, false) },
+                            onPatients = { navController.popBackStack(NURSE_PATIENTS, false) }
+                        ) {
+                            val patient = (panel as? NurseState.Loaded)?.patients?.find { it.id == id }
+                            if (patient != null) content(patient)
+                            else PatientLoadStatus(if (panel is NurseState.Loaded) NurseState.Error else panel, reload)
                         }
                     }
                     composable(

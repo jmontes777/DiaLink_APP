@@ -20,6 +20,7 @@ import com.example.dialinkapp.screens.nurse.NurseState
 import com.example.dialinkapp.ui.theme.AppTheme
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.*
 
 @OptIn(ExperimentalTestApi::class)
 class AppointmentScreenTest {
@@ -63,7 +64,7 @@ class AppointmentScreenTest {
                                         AppointmentStatus.CANCELLED else AppointmentStatus.SCHEDULED)
                                 AppointmentResult.SAVED
                             }.also { editor = it }
-                        }) { patient.takeIf { it.id == patient.id } }
+                        }) { id, content -> if (id == patient.id) content(patient) }
                     }
                 }
             }
@@ -87,6 +88,60 @@ class AppointmentScreenTest {
     private fun capture(name: String) {
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         compose.activity.openFileOutput("$name.png", 0).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun nurseReadsBothFiltersAndChangesPatient() {
+        val other = AssignedPatient("b", "2", "Ana", "López")
+        val patients = listOf(patient, other)
+        val panel = NurseState.Loaded(null, patients)
+        visit = visit.copy(details = visit.details.copy(notes = "Traer informe"))
+        lateinit var first: AppointmentsViewModel
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 560.dp)) then
+                DeviceConfigurationOverride.FontScale(2f)) {
+                AppTheme {
+                    nav = rememberNavController()
+                    NavHost(nav, "file/a") {
+                        composable("file/{id}") { entry ->
+                            NursePatientDetail(panel, entry.arguments?.getString("id"), {},
+                                onAppointments = { nav.showAppointments(it) }) {}
+                        }
+                        appointmentScreens(nav, "n", createReader = { id ->
+                            AppointmentsViewModel("n", id, FirestoreRepo(),
+                                list = { _, file -> if (file == "a") listOf(visit, past) else emptyList() },
+                                read = { _, key, file -> listOf(visit, past).find {
+                                    it.patientId == file && it.appointmentId == key
+                                } }
+                            ).also { if (id == "a") first = it }
+                        }) { id, content -> content(patients.single { it.id == id }) }
+                    }
+                }
+            }
+        }
+        tap("Citas")
+        compose.runOnIdle {
+            assertNull(nav.graph.findNode("newAppointment/{patientId}"))
+            assertNull(nav.graph.findNode("editAppointment/{patientId}/{appointmentId}"))
+        }
+        show("Programada")
+        compose.onNodeWithText("Programar cita").assertDoesNotExist()
+        tap("Ver detalle")
+        show("Traer informe")
+        compose.onNodeWithText("Modificar").assertDoesNotExist()
+        compose.onNodeWithText("Cancelar cita").assertDoesNotExist()
+        compose.runOnIdle { nav.popBackStack() }
+        tap("Historial")
+        show("Pendiente de confirmar realización")
+        tap("Ver detalle")
+        show("Revisión")
+        compose.onNodeWithText("Marcar como realizada").assertDoesNotExist()
+        compose.onNodeWithText("Cancelar cita").assertDoesNotExist()
+        compose.runOnIdle { nav.navigate("file/b") { popUpTo("file/a") { inclusive = true } } }
+        tap("Citas")
+        show("No hay próximas citas.")
+        compose.runOnIdle { assertNull(first.state.value?.detail) }
+        tap("Historial")
+        show("No hay citas en el historial.")
     }
 
     @Test fun listEditAndCancel() {
