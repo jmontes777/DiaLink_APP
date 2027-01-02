@@ -28,7 +28,7 @@ const activationOnly = process.env.DIALINK_ACTIVATION_ONLY === '1';
 assert.ok(!firebaseOnly || doctorOnly);
 const adb = (...args) => {
   const result = spawnSync(process.env.DIALINK_ADB, ['-s', 'emulator-5584', ...args],
-    { encoding: 'utf8', timeout: activationOnly || liquidOnly || prescriptionOnly ? 420000 : 240000 });
+    { encoding: 'utf8', timeout: activationOnly || liquidOnly || prescriptionOnly || appointmentOnly ? 420000 : 240000 });
   assert.equal(result.status, 0, 'Fallo en ADB durante la prueba local');
   return result.stdout;
 };
@@ -298,7 +298,7 @@ try {
   }
 
   // Cada recorrido arranca en su propio proceso para no reutilizar una FirebaseApp eliminada.
-  const journeys = firebaseOnly ? [] : appointmentOnly ? ['appointmentPersistence']
+  const journeys = firebaseOnly ? [] : appointmentOnly ? ['appointmentPersistence', 'appointmentDoctor', 'appointmentReaders']
     : activationOnly ? ['activationJourney', 'registerDoctor', 'registerNurse']
     : assistantOnly ? ['patientJourney', 'assistantJourney']
     : liquidOnly ? ['patientJourney', 'liquidJourney']
@@ -308,6 +308,7 @@ try {
     : recordsOnly ? ['recordsJourney', 'reviewJourney', 'incidentJourney'] : ['patientJourney', 'nurseJourney'];
   let originalRecords;
   for (const journey of journeys) {
+    if (journey === 'appointmentDoctor') await prepareAppointmentScreens();
     if (journey === 'notificationPages') {
       // Tras probar la bandeja vacía, preparar solo la paginación en la segunda cuenta.
       await env.withSecurityRulesDisabled(async context => {
@@ -350,7 +351,7 @@ try {
       });
     }
     console.log(`Ejecutando ${journey} en demo-dialink`);
-    if (prescriptionOnly) adb('shell', 'am', 'force-stop', 'com.example.dialinkapp');
+    if (prescriptionOnly || appointmentOnly) adb('shell', 'am', 'force-stop', 'com.example.dialinkapp');
     const args = ['shell', 'am', 'instrument', '-w', '-e', 'class',
       `com.example.dialinkapp.AndroidPersistenceTest#${journey}`, '-e', 'email', patient.email,
       ...(assistantOnly ? ['-e', 'assistant', '1'] : []),
@@ -366,7 +367,11 @@ try {
         adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/assistant', resolve('.cache'));
       }
     }
-    if (assistantOnly || admissionOnly || activationOnly || prescriptionOnly || liquidOnly) {
+    if (appointmentOnly && journey !== 'appointmentPersistence' &&
+        adb('shell', 'ls', '/sdcard/Android/data/com.example.dialinkapp/files').includes('appointments197')) {
+      adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/appointments197', resolve('.cache'));
+    }
+    if (assistantOnly || admissionOnly || activationOnly || prescriptionOnly || liquidOnly || appointmentOnly) {
       // Evitar volcados del árbol de Compose con campos o códigos.
       console.log(result.split('\n').filter(line => /AndroidPersistenceTest\.kt:\d+|OK \(1 test\)/.test(line)).join('\n'));
     } else console.log(result.replaceAll(password, '[oculto]').replace(/[\w-]+@example\.invalid/g, '[ficticio]'));
@@ -378,7 +383,7 @@ try {
         if (location) console.log(location[0]);
       }
     }
-    if ((assistantOnly || prescriptionOnly) && !result.includes('OK (1 test)')) {
+    if ((assistantOnly || prescriptionOnly || appointmentOnly) && !result.includes('OK (1 test)')) {
       const diagnostic = result.match(/[\w.]+(?:Exception|Error)|Process crashed|Process died|INSTRUMENTATION_\w+|Tests run: \d+|Time: [\d.]+/g);
       console.log('Instrumentación', result.length, diagnostic?.slice(0, 10));
     }
@@ -404,7 +409,30 @@ try {
       adb('pull', '/sdcard/Android/data/com.example.dialinkapp/files/professional', resolve('.cache'));
     }
   }
-  if (appointmentOnly) {
+  async function concurrentRead(latestNotice) {
+    // Dos clientes independientes del titular intentan confirmar el mismo aviso.
+    const mark = db => runTransaction(db, async tx => {
+      const ref = doc(db, latestNotice);
+      if ((await tx.get(ref)).get('readAt') !== null) return false;
+      tx.update(ref, { readAt: serverTimestamp() });
+      return true;
+    });
+    const clients = [0, 1].map(() => env.authenticatedContext(patient.uid).firestore());
+    const marked = await Promise.allSettled(clients.map(mark));
+    const winner = marked.findIndex(r => r.status === 'fulfilled' && r.value);
+    assert.notEqual(winner, -1);
+    // El segundo cliente puede leer la fecha ya guardada o recibir la denegación de sobrescritura.
+    const otherResult = marked[1 - winner];
+    if (otherResult.status === 'rejected') assert.equal(otherResult.reason.code, 'permission-denied');
+    else assert.equal(otherResult.value, false);
+    const readAt = (await getDocFromServer(doc(clients[0], latestNotice))).get('readAt');
+    assert.ok(readAt instanceof Timestamp);
+    assert.equal(await mark(clients[1 - winner]), false);
+    assert.deepEqual((await getDocFromServer(doc(clients[1], latestNotice))).get('readAt'), readAt);
+    console.log('Marcado concurrente y primera fecha conservada.');
+  }
+
+  async function prepareAppointmentScreens() {
     await env.withSecurityRulesDisabled(async context => {
       const db = context.firestore();
       const visits = await getDocsFromServer(collection(db, 'patients/patient001/appointments'));
@@ -419,8 +447,53 @@ try {
         type: 'APPOINTMENT_CANCELLED', patientId: 'patient001', sourceId: cancelled.id,
         createdAt: cancelled.get('updatedAt'), readAt: null,
       });
+      // concurrentRead crea dos clientes del paciente sujetos a las reglas.
+      await concurrentRead(notices.docs.find(d => d.id === key).ref.path);
+      // Separar los dos escenarios. La clave malformada de persistencia invalidaría la bandeja.
+      const batch = writeBatch(db);
+      for (const visit of visits.docs) batch.delete(visit.ref);
+      for (const notice of notices.docs) if (notice.get('type') !== 'PRESCRIPTION_CREATED') batch.delete(notice.ref);
+      const now = Timestamp.now();
+      for (const [days, reason, location] of [[-1, 'Visita anterior', 'Sala 1'], [7, 'Seguimiento', 'Sala 2']]) {
+        const date = new Date();
+        date.setUTCHours(12, 15, 0, 0);
+        date.setUTCDate(date.getUTCDate() + days);
+        batch.set(doc(db, 'patients/patient001/appointments', randomUUID()), {
+          scheduledAt: Timestamp.fromDate(date), reason, location, notes: 'Ejemplo de prueba',
+          status: 'SCHEDULED', createdBy: doctor.uid, createdAt: now,
+          updatedBy: doctor.uid, updatedAt: now, revisionId: randomUUID(),
+        });
+      }
+      // Segunda cuenta sin citas, con un aviso cuyo origen no existe.
+      const sourceId = randomUUID();
+      batch.set(doc(db, 'users', other.uid, 'notifications', 'appointment_' + sourceId + '_' + randomUUID()), {
+        type: 'APPOINTMENT_CREATED', patientId: 'patient002', sourceId, createdAt: now, readAt: null,
+      });
+      await batch.commit();
     });
     console.log('Citas y avisos verificados en Firestore local.');
+  }
+  if (appointmentOnly) {
+    await env.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      const visits = await getDocsFromServer(collection(db, 'patients/patient001/appointments'));
+      assert.deepEqual(visits.docs.map(d => d.get('status')).sort(), ['CANCELLED', 'COMPLETED', 'SCHEDULED']);
+      const cancelled = visits.docs.find(d => d.get('status') === 'CANCELLED');
+      assert.equal(cancelled.get('reason'), 'Revisión modificada');
+      const notices = await getDocsFromServer(collection(db, 'users', patient.uid, 'notifications'));
+      assert.equal(notices.size, 4);
+      for (const type of ['CREATED', 'UPDATED', 'CANCELLED']) {
+        const notice = notices.docs.find(d => d.get('type') === 'APPOINTMENT_' + type);
+        assert.equal(notice.get('sourceId'), cancelled.id);
+        assert.ok(notice.get('readAt') instanceof Timestamp);
+      }
+      assert.equal(notices.docs.find(d => d.get('type') === 'PRESCRIPTION_CREATED').get('readAt'), null);
+      const missing = await getDocsFromServer(collection(db, 'users', other.uid, 'notifications'));
+      assert.equal(missing.size, 1);
+      assert.equal(missing.docs[0].get('readAt'), null);
+    });
+    console.log('Tres perfiles y marcado individual comprobados. Capturas en .cache/appointments197.');
+    console.log('Paquete TalkBack instalado:', adb('shell', 'pm', 'list', 'packages', 'talkback').includes('talkback'));
   } else if (doctorOnly) {
     const auth = getAuth(doctorApp);
     const db = getFirestore(doctorApp);
@@ -522,26 +595,7 @@ try {
     });
     assert.deepEqual(await snapshot(), before);
     console.log('Seis versiones y seis avisos. Asignaciones y registros intactos.');
-    // Dos clientes independientes del titular intentan confirmar el mismo aviso.
-    const mark = db => runTransaction(db, async tx => {
-      const ref = doc(db, latestNotice);
-      if ((await tx.get(ref)).get('readAt') !== null) return false;
-      tx.update(ref, { readAt: serverTimestamp() });
-      return true;
-    });
-    const clients = [0, 1].map(() => env.authenticatedContext(patient.uid).firestore());
-    const marked = await Promise.allSettled(clients.map(mark));
-    const winner = marked.findIndex(r => r.status === 'fulfilled' && r.value);
-    assert.notEqual(winner, -1);
-    // El segundo cliente puede leer la fecha ya guardada o recibir la denegación de sobrescritura.
-    const otherResult = marked[1 - winner];
-    if (otherResult.status === 'rejected') assert.equal(otherResult.reason.code, 'permission-denied');
-    else assert.equal(otherResult.value, false);
-    const readAt = (await getDocFromServer(doc(clients[0], latestNotice))).get('readAt');
-    assert.ok(readAt instanceof Timestamp);
-    assert.equal(await mark(clients[1 - winner]), false);
-    assert.deepEqual((await getDocFromServer(doc(clients[1], latestNotice))).get('readAt'), readAt);
-    console.log('Marcado concurrente y primera fecha conservada.');
+    await concurrentRead(latestNotice);
     const services = adb('shell', 'pm', 'list', 'packages', 'talkback');
     console.log('Paquete TalkBack instalado:', services.includes('talkback'));
   } else if (admissionOnly || activationOnly) {

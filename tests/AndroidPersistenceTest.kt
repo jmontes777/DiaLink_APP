@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.performScrollToIndex
 import com.example.dialinkapp.data.assistantQuestions
@@ -16,6 +18,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -196,6 +199,304 @@ class AndroidPersistenceTest {
             }
             check(repo.loadAppointments(login("otherEmail")).isEmpty())
         }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun appointmentPanel(scale: Float) {
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 560.dp)) then
+                DeviceConfigurationOverride.FontScale(scale)) { AppTheme { AppNavigation() } }
+        }
+    }
+
+    private fun appointmentLogin(key: String, panel: String) {
+        val args = InstrumentationRegistry.getArguments()
+        waitFor("Iniciar sesión")
+        val fields = compose.onAllNodes(hasSetTextAction())
+        fields[0].performTextReplacement(checkNotNull(args.getString(key)))
+        fields[1].performTextReplacement(checkNotNull(args.getString("password")))
+        click("Entrar")
+        waitFor(panel)
+        check(FirebaseAuth.getInstance().currentUser?.email == args.getString(key))
+    }
+
+    private fun appointmentBack() {
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+    }
+
+    private fun appointmentItem(matcher: SemanticsMatcher) {
+        // La consulta al servidor puede terminar después de entrar en la lista.
+        compose.waitUntil(30_000) {
+            try {
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(matcher)
+                compose.onNode(matcher).performScrollTo().assertIsDisplayed()
+                true
+            } catch (_: AssertionError) { false }
+        }
+    }
+
+    private fun appointmentTap(label: String, list: Boolean = false) {
+        val action = hasText(label) and hasClickAction()
+        if (list) appointmentItem(action) else waitFor(label)
+        compose.onNode(action).performScrollTo().assertIsDisplayed().assertIsEnabled()
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+    }
+
+    private fun assignedAppointments(doctor: Boolean) {
+        appointmentTap(if (doctor) "Consultar pacientes" else "Mis pacientes")
+        waitFor("Buscar")
+        appointmentTap("Ficticio, Paciente", list = true)
+        waitFor("Ficha del paciente")
+        appointmentTap("Citas")
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test
+    fun appointmentDoctor() = withLocalFirebase { auth, db ->
+        appointmentPanel(1f)
+        appointmentLogin("doctorEmail", "Tienes 1 paciente asignado.")
+        assignedAppointments(true)
+        appointmentTap("Historial", list = true)
+        appointmentTap("Pendiente de confirmar realización", list = true)
+        appointmentTap("Marcar como realizada")
+        appointmentTap("Confirmar realización")
+        waitFor("Realizada")
+        capture("01-realizada-100", "appointments197")
+        appointmentBack()
+        appointmentTap("Programar cita", list = true)
+
+        // El selector Material parte del mes UTC. Elegir un día futuro incluso al final del mes.
+        val today = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+        val day = today.plusDays(3)
+        appointmentTap("Fecha de la cita · Seleccionar fecha")
+        waitFor("Hoy")
+        if (day.month != today.month) {
+            compose.onNode(hasContentDescription("next month", substring = true, ignoreCase = true) or
+                hasContentDescription("mes siguiente", substring = true, ignoreCase = true)).performClick()
+        }
+        val dayLabel = checkNotNull(DatePickerDefaults.dateFormatter().formatDate(
+            day.toEpochDay() * 86_400_000L, compose.activity.resources.configuration.locales[0],
+            forContentDescription = true))
+        compose.onNode(hasText(dayLabel, substring = true) and hasClickAction())
+            .performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Aceptar").assertIsEnabled().performClick()
+        appointmentTap("Hora de la cita · Seleccionar hora")
+        waitFor("Usar teclado")
+        compose.onNodeWithText("Aceptar").assertIsDisplayed().assertIsEnabled().performClick()
+        fun fill(label: String, text: String) {
+            compose.onNodeWithContentDescription(label).performScrollTo().assertHeightIsAtLeast(64.dp)
+                .performTextReplacement(text)
+        }
+        fill("Motivo", "Consulta inicial")
+        fill("Lugar", "Consulta 3")
+        fill("Observaciones (opcionales)", "Ejemplo")
+        appointmentTap("Continuar")
+        val date = day.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+        compose.onNodeWithText("$date 00:00").performScrollTo().assertIsDisplayed()
+        capture("02-resumen-100", "appointments197")
+        appointmentTap("Confirmar cita")
+        waitFor("Operación confirmada")
+        val repo = FirestoreRepo()
+        val uid = checkNotNull(auth.currentUser).uid
+        val created = runBlocking { checkNotNull(repo.loadNextAppointment(uid, "patient001")) }
+        check(created.details.scheduledAtMillis == day.atStartOfDay(java.time.ZoneId.of("Europe/Madrid"))
+            .toInstant().toEpochMilli())
+        check(created.details.reason == "Consulta inicial")
+        appointmentTap("Modificar")
+        waitFor("Modificar cita")
+        fill("Motivo", "Revisión modificada")
+        appointmentTap("Continuar")
+        appointmentTap("Confirmar cambios")
+        waitFor("Operación confirmada")
+        compose.onNodeWithText("Revisión modificada").performScrollTo().assertIsDisplayed()
+        capture("03-modificada-100", "appointments197")
+        appointmentTap("Cancelar cita")
+        // Desactivar las consultas no garantiza que se interrumpa la transacción.
+        // Distinguir el fallo de envío del fallo al releer una cancelación ya guardada.
+        runBlocking { db.disableNetwork().await() }
+        val retrySave: Boolean
+        try {
+            appointmentTap("Confirmar cancelación")
+            waitFor("Reintentar")
+            retrySave = compose.onAllNodesWithText("Guardado sin confirmar").fetchSemanticsNodes().isNotEmpty()
+            if (retrySave) {
+                compose.onNodeWithText("Revisión modificada").assertExists()
+            } else {
+                compose.onNodeWithText("No se pudieron consultar las citas.").assertExists()
+                compose.onNodeWithText("Revisión modificada").assertDoesNotExist()
+            }
+            capture("04-reintento-100", "appointments197")
+        } finally { runBlocking { db.enableNetwork().await() } }
+        val beforeRetry = runBlocking { checkNotNull(repo.loadAppointment(uid, created.appointmentId, "patient001")) }
+        check(beforeRetry.details.reason == "Revisión modificada")
+        if (!retrySave) check(beforeRetry.status == AppointmentStatus.CANCELLED)
+        appointmentTap("Reintentar")
+        waitFor("Cancelada")
+        compose.onNodeWithText("Modificar").assertDoesNotExist()
+        val cancelled = runBlocking { repo.loadAppointment(uid, created.appointmentId, "patient001") }
+        check(cancelled?.status == AppointmentStatus.CANCELLED)
+        if (beforeRetry.status == AppointmentStatus.CANCELLED) check(cancelled == beforeRetry)
+    }
+
+    @Test
+    fun appointmentReaders() = withLocalFirebase { auth, db ->
+        appointmentPanel(2f)
+        fun shot(name: String) = capture("$name-200", "appointments197")
+        fun readOnly() {
+            for (action in listOf("Programar cita", "Modificar", "Cancelar cita", "Marcar como realizada")) {
+                compose.onNodeWithText(action).assertDoesNotExist()
+            }
+        }
+        fun logout() {
+            compose.onNodeWithContentDescription("Cerrar sesión").assertIsDisplayed().performClick()
+            waitFor("Iniciar sesión")
+            check(auth.currentUser == null)
+            for (text in listOf("Seguimiento", "Revisión modificada", "Paciente Ficticio", "Detalle de la cita")) {
+                compose.onNodeWithText(text, substring = true).assertDoesNotExist()
+            }
+        }
+        fun bell() {
+            compose.waitUntil(30_000) {
+                compose.onAllNodesWithContentDescription("Avisos sin leer").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("Avisos sin leer").assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+            waitFor("Pendiente")
+        }
+        fun openNotice(title: String) {
+            val button = hasText("Ver cita") and hasAnySibling(hasText(title))
+            appointmentItem(button)
+            compose.onNode(button).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        }
+        fun notices(id: String) = runBlocking {
+            db.collection("users/${checkNotNull(auth.currentUser).uid}/notifications")
+                .whereEqualTo("patientId", id).get(Source.SERVER).await().documents
+        }
+        fun readTypes() = notices("patient001").also { check(it.size == 4) }
+            .filter { it.getTimestamp("readAt") != null }.map { checkNotNull(it.getString("type")) }.sorted()
+
+        appointmentLogin("nurseEmail", "Panel de Enfermería")
+        assignedAppointments(false)
+        appointmentItem(hasText("Programada"))
+        readOnly()
+        shot("05-enfermeria")
+        appointmentTap("Ver detalle", list = true)
+        waitFor("Seguimiento")
+        readOnly()
+        runBlocking {
+            expectDenied { db.collection("patients/patient002/appointments").get(Source.SERVER).await() }
+            db.disableNetwork().await()
+        }
+        try {
+            appointmentTap("Actualizar")
+            waitFor("No se pudieron consultar las citas.")
+            compose.onNodeWithText("Seguimiento").assertDoesNotExist()
+            shot("06-sin-red")
+        } finally { runBlocking { db.enableNetwork().await() } }
+        appointmentTap("Reintentar")
+        waitFor("Seguimiento")
+        appointmentBack()
+        appointmentTap("Historial", list = true)
+        appointmentItem(hasText("Realizada"))
+        appointmentTap("Cancelada", list = true)
+        waitFor("Revisión modificada")
+        readOnly()
+        logout()
+
+        appointmentLogin("email", "Panel de Paciente")
+        waitFor("Motivo: Seguimiento")
+        val next = runBlocking { checkNotNull(FirestoreRepo().loadNextAppointment(auth.currentUser!!.uid)) }
+        val zone = java.time.ZoneId.of("Europe/Madrid")
+        val time = java.time.Instant.ofEpochMilli(next.details.scheduledAtMillis).atZone(zone)
+        val days = time.toLocalDate().toEpochDay() - java.time.LocalDate.now(zone).toEpochDay()
+        val date = time.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+        val hour = time.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        val summary = compose.onNodeWithText("Motivo: Seguimiento").performScrollTo().assertIsDisplayed()
+        val labels = summary.fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text }
+        check(labels == listOf("Faltan $days días", "Fecha: $date", "Hora: $hour (Madrid)", "Motivo: Seguimiento"))
+        shot("07-inicio")
+        appointmentTap("Ver mis citas", list = true)
+        appointmentItem(hasText("$date $hour"))
+        readOnly()
+        appointmentTap("Ver detalle", list = true)
+        waitFor("Seguimiento")
+        compose.onNodeWithText("Hora de Madrid").performScrollTo().assertIsDisplayed()
+        shot("08-detalle")
+        compose.onNodeWithText("Ejemplo de prueba").performScrollTo().assertIsDisplayed()
+        readOnly()
+        appointmentBack()
+        appointmentTap("Historial", list = true)
+        appointmentItem(hasText("Realizada"))
+        shot("09-historial")
+        appointmentTap("Cancelada", list = true)
+        waitFor("Revisión modificada")
+        readOnly()
+        appointmentBack()
+        appointmentBack()
+        waitFor("Panel de Paciente")
+        compose.onNodeWithContentDescription("Abrir asistente automático").performClick()
+        askAssistant("appointmentDetails")
+        shot("10-asistente")
+        assistantClick("Ver mis citas")
+        waitFor("Mis citas")
+        appointmentItem(hasText("Programada"))
+        readOnly()
+        appointmentBack()
+        waitFor("Asistente automático")
+        appointmentBack()
+        waitFor("Panel de Paciente")
+        check(readTypes().isEmpty())
+        bell()
+        shot("11-bandeja")
+        appointmentItem(hasText("Cita modificada"))
+        appointmentItem(hasText("Nueva pauta disponible"))
+        openNotice("Nueva cita programada")
+        waitFor("Revisión modificada")
+        compose.onNodeWithText("Cancelada").assertExists()
+        compose.onNodeWithText("Actualizar").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("La cita ha cambiado desde este aviso").assertIsDisplayed()
+        shot("12-aviso-anterior")
+        compose.waitUntil(30_000) { readTypes() == listOf("APPOINTMENT_CREATED") }
+        appointmentBack()
+        openNotice("Cita cancelada")
+        waitFor("Revisión modificada")
+        compose.onNodeWithText("La cita ha cambiado desde este aviso").assertDoesNotExist()
+        compose.waitUntil(30_000) { readTypes() == listOf("APPOINTMENT_CANCELLED", "APPOINTMENT_CREATED") }
+        appointmentBack()
+        appointmentTap("Solo pendientes", list = true)
+        openNotice("Cita modificada")
+        waitFor("La cita ha cambiado desde este aviso")
+        compose.onNodeWithText("Revisión modificada").assertExists()
+        compose.onNodeWithText("Cancelada").assertExists()
+        compose.waitUntil(30_000) {
+            readTypes() == listOf("APPOINTMENT_CANCELLED", "APPOINTMENT_CREATED", "APPOINTMENT_UPDATED")
+        }
+        appointmentBack()
+        appointmentBack()
+        waitFor("Panel de Paciente")
+        logout()
+
+        appointmentLogin("otherEmail", "Panel de Paciente")
+        waitFor("No tienes próximas citas.")
+        compose.onNodeWithText("Seguimiento", substring = true).assertDoesNotExist()
+        runBlocking {
+            expectDenied { db.document("patients/patient001/appointments/${next.appointmentId}").get(Source.SERVER).await() }
+        }
+        appointmentTap("Ver mis citas", list = true)
+        appointmentItem(hasText("No hay próximas citas."))
+        appointmentTap("Historial", list = true)
+        appointmentItem(hasText("No hay citas en el historial."))
+        appointmentBack()
+        bell()
+        openNotice("Nueva cita programada")
+        waitFor("No se encontró la cita.")
+        appointmentTap("Reintentar")
+        waitFor("No se encontró la cita.")
+        shot("13-ausente")
+        check(notices("patient002").single().getTimestamp("readAt") == null)
     }
 
     @Test

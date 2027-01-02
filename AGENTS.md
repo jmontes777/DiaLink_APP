@@ -287,6 +287,14 @@ La ficha ficticia existente `patients/patient001` contiene `uid`, `name`, `surna
 - La bandeja y el listado abren el mismo detalle. `AppointmentNoticeFeedback` solo se incluye si la pantalla anterior es la bandeja. El listado e Inicio nunca marcan avisos.
 - Probar con `PatientAppointmentsTest` y `PatientAppointmentScreenTest`. Para T-19.7 queda la integración con Auth y Firestore emulados.
 
+### Verificación local de citas (T-19.7)
+
+- Pasaron los tres recorridos y la inspección final en el emulador. Con `disableNetwork()` la cancelación pudo quedar guardada y fallar la relectura. Verificar el documento antes de reintentar y conservar la revisión si ya se confirmó. Quedan pendientes TalkBack real, accesibilidad exhaustiva y seguimiento de la intermitencia de formularios.
+
+- [T-19.7](T-19.7.md) amplía `DIALINK_APPOINTMENT_ONLY` de T-19.3. Usar Pixel_8 y desactivar los demás modos. En PowerShell desde la raíz, establecer `$env:DIALINK_APPOINTMENT_ONLY = '1'` y ejecutar `try { npm.cmd run test:android } finally { Remove-Item Env:DIALINK_APPOINTMENT_ONLY }`. Ejecutar `npm.cmd test` por separado para las reglas. Solo Auth y Firestore de `demo-dialink`.
+- Mantener el orden. Tras `appointmentPersistence`, Node verifica las escrituras y el marcado concurrente. Sustituye las citas y los avisos de prueba de ese escenario, incluida la clave malformada, y conserva el aviso de pauta. `appointmentDoctor` gestiona las citas y `appointmentReaders` consulta esas mismas citas desde enfermería y paciente, abre el listado desde el asistente y comprueba el marcado individual y el cambio de cuenta.
+- Revisar las capturas en `.cache/appointments197`. Ejecutar aparte `AppointmentScreenTest` y `PatientAppointmentScreenTest` para los recorridos con dobles. La comprobación de semántica y tamaños no acredita el foco ni la locución reales de TalkBack.
+
 ### Guías educativas del paciente (M-03)
 
 - [M-03](M-03.md) sustituye la pantalla provisional de Guías por un listado con `LazyColumn` y el detalle `GuideDetail/{guideId}`. El contenido es fijo y está en `data/Guide.kt`. No usa Firebase ni ViewModel. Un identificador desconocido muestra un mensaje y permite volver.

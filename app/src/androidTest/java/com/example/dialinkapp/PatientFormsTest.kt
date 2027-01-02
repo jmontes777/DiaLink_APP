@@ -2,6 +2,8 @@ package com.example.dialinkapp
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -48,6 +50,7 @@ class PatientFormsTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var nav: NavHostController
+    private lateinit var focus: FocusManager
     private val daily = mutableListOf<DailyRecordData>()
     private val exchanges = mutableListOf<ExchangeData>()
     private val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
@@ -59,6 +62,7 @@ class PatientFormsTest {
     ) {
         compose.setContent {
             AppTheme {
+                focus = LocalFocusManager.current
                 nav = rememberNavController()
                 NavHost(nav, startDestination = PATIENT_HOME_ROUTE) {
                     composable(PATIENT_HOME_ROUTE) { HomePatient(nav, {}, it.savedStateHandle) }
@@ -106,16 +110,25 @@ class PatientFormsTest {
         compose.onNodeWithText("Hora de $label · " + time.take(5)).assertExists()
     }
 
+    private fun selectTime(label: String) {
+        click("Hora de $label · Seleccionar hora")
+        // Los dos diálogos tienen «Aceptar». Esperar al contenido exclusivo del de hora.
+        awaitText("Usar teclado")
+        compose.onNodeWithText("Aceptar").assertIsDisplayed().assertIsEnabled().performClick()
+        awaitText("Hora de $label · 00:00")
+    }
+
     private fun enterVitals() {
         val fields = compose.onAllNodes(hasSetTextAction())
         fields[0].performScrollTo().performTextInput("72,5")
         fields[1].performScrollTo().performTextInput("120")
         fields[2].performScrollTo().performTextInput("80")
+        // Evitar que Android restaure el teclado al cerrar los selectores y desplace el formulario.
+        compose.runOnIdle { focus.clearFocus() }
         click("Bien")
         click("Fecha de medición · Seleccionar fecha")
         compose.onNodeWithText("Hoy").performClick()
-        click("Hora de medición · Seleccionar hora")
-        compose.onNodeWithText("Aceptar").performClick()
+        selectTime("medición")
         submit("Guardar constantes")
     }
 
@@ -123,8 +136,7 @@ class PatientFormsTest {
         for (label in listOf("inicio", "fin")) {
             click("Fecha de $label · Seleccionar fecha")
             compose.onNodeWithText("Hoy").performClick()
-            click("Hora de $label · Seleccionar hora")
-            compose.onNodeWithText("Aceptar").performClick()
+            selectTime(label)
         }
         compose.onNodeWithText("Toma").performScrollTo().performTextInput("1")
         compose.onNodeWithText("Volumen").performScrollTo().performTextInput("100,5")
